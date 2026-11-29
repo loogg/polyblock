@@ -115,10 +115,10 @@
   ],
   "sandboxMock": {
     "moduleName": "servo",
-    "sources": {
-      "lua": "\nlocal M = {}\nfunction M.set_angle(ch, deg)\n  local cid = math.floor(tonumber(ch) or 0)\n  local d = math.max(0, math.min(180, math.floor(tonumber(deg) or 90)))\n  if cid == 1 then\n    __poly_sim_set(\"tilt_deg\", d)\n  else\n    __poly_sim_set(\"pan_deg\", d)\n  end\nend\nfunction M.center_all()\n  __poly_sim_set(\"pan_deg\", 90)\n  __poly_sim_set(\"tilt_deg\", 90)\nend\nreturn M\n",
-      "python": "\nimport _poly\ndef set_angle(ch, deg):\n    cid = int(float(ch))\n    d = max(0, min(180, int(float(deg))))\n    if cid == 1:\n        _poly.sim_set(\"tilt_deg\", d)\n    else:\n        _poly.sim_set(\"pan_deg\", d)\ndef center_all():\n    _poly.sim_set(\"pan_deg\", 90)\n    _poly.sim_set(\"tilt_deg\", 90)\n",
-      "js": "const _poly = require(\"_poly\");\nmodule.exports = {\n  set_angle(ch, deg) {\n    const cid = Math.floor(Number(ch) || 0);\n    const d = Math.max(0, Math.min(180, Math.floor(Number(deg) || 90)));\n    if (cid === 1) {\n      _poly.sim_set(\"tilt_deg\", d);\n    } else {\n      _poly.sim_set(\"pan_deg\", d);\n    }\n  },\n  center_all() {\n    _poly.sim_set(\"pan_deg\", 90);\n    _poly.sim_set(\"tilt_deg\", 90);\n  },\n};"
+    "files": {
+      "lua": "mock/servo.lua",
+      "python": "mock/servo.py",
+      "js": "mock/servo.js"
     }
   },
   "simWidgets": [
@@ -144,5 +144,6 @@
       "color": "#8b5cf6",
       "default": 90
     }
-  ]
+  ],
+  "$schema": "../../../../../schemas/polyext.schema.json"
 }

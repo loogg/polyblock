@@ -4,6 +4,7 @@ import {
   FilePlus2,
   FolderArchive,
   FolderOpen,
+  FolderUp,
   Pencil,
   Settings2,
   Trash2,
@@ -13,6 +14,7 @@ import { useRef, useState } from 'react';
 import { getLanguageDialect } from '../../core/backends/registry';
 import {
   parseImportedProjectArchive,
+  parseImportedProjectFiles,
   parseImportedPureProjectFile,
   type ImportedProjectResult,
 } from '../../core/export/projectArchive';
@@ -24,6 +26,7 @@ import {
   formatHandleChannelPoolsSummary,
   resolveProjectTargetProfile,
 } from '../../core/projects/store';
+import { readDirectoryFileList } from '../../hooks/fileDownload';
 import type { ProjectModel } from '../../types/project';
 
 interface ProjectsPageProps {
@@ -62,6 +65,7 @@ export function ProjectsPage({
   onNotify,
 }: ProjectsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState<string>('');
 
@@ -100,6 +104,26 @@ export function ProjectsPage({
           err instanceof Error ? err.message : String(err)
         })`,
       );
+    }
+  };
+
+  const handleFolderChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const { rootFolderName, entries } = await readDirectoryFileList(files);
+      const result = parseImportedProjectFiles(
+        entries,
+        rootFolderName || '导入项目',
+        projects.map((p) => p.name),
+      );
+      onImportProject(result);
+    } catch (err) {
+      onNotify(
+        `导入工程文件夹失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -145,6 +169,16 @@ export function ProjectsPage({
             <button
               type="button"
               className="btn-outline"
+              disabled={editingLocked}
+              title={editingLocked ? '请先停止当前运行再导入工程目录' : '直接选择本地标准工程文件夹（免压缩 .zip，自动锁定随包扩展与板型）'}
+              onClick={() => folderInputRef.current?.click()}
+            >
+              <FolderUp size={14} />
+              <span>导入文件夹</span>
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
               title="导出含全部依赖扩展包与板型的自包含工程压缩包（开箱即用）"
               onClick={() => onSaveProjectArchive(activeProjectId)}
             >
@@ -166,6 +200,17 @@ export function ProjectsPage({
               accept=".json,.polyblock.json,.zip,.polyblock.zip"
               style={{ display: 'none' }}
               onChange={handleFileChange}
+            />
+            <input
+              ref={folderInputRef}
+              type="file"
+              multiple
+              {...({
+                webkitdirectory: '',
+                directory: '',
+              } as React.InputHTMLAttributes<HTMLInputElement>)}
+              style={{ display: 'none' }}
+              onChange={handleFolderChange}
             />
           </div>
         </div>

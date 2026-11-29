@@ -1,5 +1,5 @@
 {
-  "$schema": "../../schemas/polyext.schema.json",
+  "$schema": "../../../schemas/polyext.schema.json",
   "format": "polyblock-extension",
   "version": 1,
   "id": "clock-timer",
@@ -70,10 +70,10 @@
   ],
   "sandboxMock": {
     "moduleName": "poly_clock",
-    "sources": {
-      "lua": "\nlocal M = {}\nlocal base_ms = __poly_logic_now_ms()\nfunction M.millis()\n  return math.floor(__poly_logic_now_ms() - base_ms)\nend\nfunction M.reset()\n  base_ms = __poly_logic_now_ms()\nend\nreturn M\n",
-      "python": "\nimport _poly\n_base_ms = _poly.logic_now_ms()\ndef millis():\n    return int(_poly.logic_now_ms() - _base_ms)\ndef reset():\n    global _base_ms\n    _base_ms = _poly.logic_now_ms()\n",
-      "js": "const _poly = require(\"_poly\");\nlet baseMs = _poly.logic_now_ms();\nmodule.exports = {\n  millis() {\n    return Math.floor(_poly.logic_now_ms() - baseMs);\n  },\n  reset() {\n    baseMs = _poly.logic_now_ms();\n  },\n};"
+    "files": {
+      "lua": "mock/poly_clock.lua",
+      "python": "mock/poly_clock.py",
+      "js": "mock/poly_clock.js"
     }
   }
 }

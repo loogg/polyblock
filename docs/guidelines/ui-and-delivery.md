@@ -19,7 +19,7 @@
 ## 2. 零遗留与自动化门禁
 
 - **零死代码与零过时文档**：严禁保留死导出、废弃协议别名、过时注释或阶段性历史日记；架构变动须同步刷新对应规范与文档。
-- **源码静态架构门禁**：架构红线（`src/core/` 与 `src/workers/` 零具体语言文件及零 `src/plugins/` 反向依赖、零 `builtin` 字段与 `bundledExtensions` 内嵌、零硬编码包/板型 ID、全注册语言演示编译 0 诊断、三层解析与导出剥离 `sandboxMock` 等）固化在 [`extensions.test.ts`](../../src/core/__tests__/extensions.test.ts) 与 [`backends.test.ts`](../../src/core/__tests__/backends.test.ts) 中，随 `npm test` 每次运行拦断回流。
+- **源码静态架构门禁**：架构红线（`src/core/` 与 `src/workers/` 零具体语言文件、零 `src/plugins/` 反向依赖及 `src/core/` 零 `localStorage`、零 `builtin` 字段与 `bundledExtensions` 内嵌、标准扩展包目录与 `pack.polyext.json` 零内嵌 `sources` 字符串、零硬编码包/板型 ID、全注册语言演示编译 0 诊断、三层解析与导出剥离 `sandboxMock` 等）固化在 [`extensions.test.ts`](../../src/core/__tests__/extensions.test.ts) 与 [`backends.test.ts`](../../src/core/__tests__/backends.test.ts) 中，随 `npm test` 每次运行拦断回流。
 
 ---
 
@@ -32,4 +32,4 @@
 3. `npx vite build` — 生产构建成功；
 4. **真实浏览器 E2E 与目视排版核查** — 按 [`gui-regression-checklist.md`](../qa/gui-regression-checklist.md) 启动本地预览检查功能、0 控制台/页面报错，并目视核查改动页面的真实渲染排版。
 
-> **发布红线**：未经用户明确指令，严禁执行 `git push` 或线上部署；`.agents/` 与 `skills-lock.json` 保持本地忽略。
+> **发布红线**：未经用户明确指令，严禁执行 `git push` 或线上部署；`.agents/`、`skills-lock.json` 与 `.tmp-test/` 保持本地忽略。

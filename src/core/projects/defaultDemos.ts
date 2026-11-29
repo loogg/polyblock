@@ -1,17 +1,17 @@
 import demosManifest from '../../demos/manifest.json';
 import type { ProjectModel, TargetProfile } from '../../types/project';
-import { validateTargetProfile } from '../capabilities/registry';
-import type { PolyExtensionPack } from '../extensions/types';
-import { validateExtensionPack } from '../extensions/validator';
 import {
   applyAssetManifest,
   type AssetManifest,
 } from '../assets/manifestLoader';
+import { validateTargetProfile } from '../capabilities/registry';
+import { hydratePackFromManifestAndFiles } from '../export/packArchive';
+import type { PolyExtensionPack } from '../extensions/types';
 
 export interface DefaultDemoEntry {
   /** Stable demo key derived from directory (`src/demos/<id>/project.polyblock.json`). */
   id: string;
-  /** Standard v3 project payload assembled from pure `project.polyblock.json` + sibling `extensions/` & `boards/`. */
+  /** Standard project payload assembled from pure `project.polyblock.json` + sibling `extensions/` & `boards/`. */
   project: ProjectModel;
 }
 
@@ -39,10 +39,19 @@ const rawDemoProjectModules = import.meta.glob<unknown>(
   },
 );
 
-const rawDemoExtensionModules = import.meta.glob<unknown>(
-  '../../demos/*/extensions/*.polyext.json',
+const rawDemoExtensionManifests = import.meta.glob<unknown>(
+  '../../demos/*/extensions/*/pack.polyext.json',
   {
     eager: true,
+    import: 'default',
+  },
+);
+
+const rawDemoExtensionScripts = import.meta.glob<string>(
+  '../../demos/*/extensions/*/{mock,libs}/**/*',
+  {
+    eager: true,
+    query: '?raw',
     import: 'default',
   },
 );
@@ -55,19 +64,35 @@ const rawDemoBoardModules = import.meta.glob<unknown>(
   },
 );
 
+function normalizeGlobPath(p: string): string {
+  return p.replace(/\\/g, '/');
+}
+
 function extractDemoIdFromDirPath(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/');
+  const normalized = normalizeGlobPath(filePath);
   const match = normalized.match(/\/demos\/([^/]+)\//);
   return match ? match[1] : normalized;
 }
 
 const extensionsByDemoId = new Map<string, PolyExtensionPack[]>();
-for (const [filePath, raw] of Object.entries(rawDemoExtensionModules).sort(([a], [b]) =>
-  a.localeCompare(b),
-)) {
-  const demoId = extractDemoIdFromDirPath(filePath);
+for (const [manifestPath, rawManifest] of Object.entries(
+  rawDemoExtensionManifests,
+).sort(([a], [b]) => a.localeCompare(b))) {
+  const norm = normalizeGlobPath(manifestPath);
+  const demoId = extractDemoIdFromDirPath(norm);
+  const dirPrefix = norm.slice(0, norm.lastIndexOf('/') + 1);
+  const filesByRel = new Map<string, string>();
+  for (const [scriptPath, text] of Object.entries(rawDemoExtensionScripts)) {
+    const normScript = normalizeGlobPath(scriptPath);
+    if (!normScript.startsWith(dirPrefix)) continue;
+    const rel = normScript.slice(dirPrefix.length).replace(/^\/+/, '');
+    filesByRel.set(rel.toLowerCase(), text);
+  }
+  const hydrated = hydratePackFromManifestAndFiles(rawManifest, (relPath) =>
+    filesByRel.get(relPath.toLowerCase()),
+  );
   const list = extensionsByDemoId.get(demoId) ?? [];
-  list.push(validateExtensionPack(raw));
+  list.push(hydrated);
   extensionsByDemoId.set(demoId, list);
 }
 
@@ -103,7 +128,7 @@ export const DISCOVERED_DEMO_IDS: string[] = allDiscoveredDemos.map((d) => d.id)
 
 /**
  * Default seed demo projects auto-discovered from `src/demos/<id>/project.polyblock.json`
- * (plus sibling standalone `extensions/*.polyext.json` and optional `boards/*.polyboard.json`)
+ * (plus sibling standard `extensions/<packId>/pack.polyext.json` + `mock/` & `libs/` and optional `boards/*.polyboard.json`)
  * and deterministically ordered via `src/demos/manifest.json`.
  */
 export const DEMO_PROJECTS: DefaultDemoEntry[] = applyAssetManifest(

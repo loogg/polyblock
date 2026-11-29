@@ -9,7 +9,7 @@
 | 文档 | 内容说明 |
 | --- | --- |
 | [`system-architecture.md`](./architecture/system-architecture.md) | 当前生效的四层 + Layer 0.5 协作运行时架构全貌、工程拓扑与静态部署约束 |
-| [`roadmap.md`](./architecture/roadmap.md) | 面向未来的结构演进路线、语言插件物理抽离与大模块拆瘦计划（独立于日常红线） |
+| [`roadmap.md`](./architecture/roadmap.md) | 近期业务演进优先级（扩展包向导、日志扩展包、真机下载回显）与按需架构演进计划（独立于日常红线） |
 
 ## 2. 领域开发规范（`docs/guidelines/`）
 
@@ -33,5 +33,5 @@
 
 | 文档 | 内容说明 |
 | --- | --- |
-| [`specs/extension-pack-spec.md`](./specs/extension-pack-spec.md) | `.polyext.json` 扩展包与 `.polyboard.json` 板型声明式协议、模拟控件、脚本库导入与 VS Code 片段 |
+| [`specs/extension-pack-spec.md`](./specs/extension-pack-spec.md) | 标准扩展包目录 / `.polyext.zip`（`pack.polyext.json` + `mock/` + `libs/`）与 `.polyboard.json` 协议、模拟控件与 VS Code 片段 |
 | [`qa/gui-regression-checklist.md`](./qa/gui-regression-checklist.md) | 真实浏览器 GUI 回归清单（含层级、缩放、零重叠、全语言诊断与排版目视审查） |

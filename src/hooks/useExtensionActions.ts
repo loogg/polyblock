@@ -28,7 +28,7 @@ import {
   togglePackOrSectionCapability,
 } from '../core/extensions/registry';
 import {
-  mergeAttachedLibFiles,
+  mergeAttachedScriptFilesToPack,
   type UploadedScriptLibFile,
 } from '../core/extensions/scriptLibScanner';
 import type { PolyExtensionPack } from '../core/extensions/types';
@@ -286,7 +286,9 @@ export function useExtensionActions({
         }
 
         notify(
-          `已将「${pack.name}」添加到项目「${curProj.name}」私有扩展（仅本项目生效，不污染全局扩展库）`,
+          replaced
+            ? `已热更新项目「${curProj.name}」的私有扩展包「${pack.name}」（仅本项目生效，不污染全局库）`
+            : `已将「${pack.name}」添加到项目「${curProj.name}」私有扩展（仅本项目生效，不污染全局扩展库）`,
         );
       } catch (err) {
         notify(
@@ -367,8 +369,8 @@ export function useExtensionActions({
       const target = (curProj.localExtensions ?? []).find((p) => p.id === packId);
       if (!target) return;
       try {
-        const mergedLibs = mergeAttachedLibFiles(
-          target.libs,
+        const merged = mergeAttachedScriptFilesToPack(
+          target,
           files.map((f) => ({
             moduleName: f.moduleName,
             language: f.language,
@@ -376,10 +378,9 @@ export function useExtensionActions({
             role: f.scanForBlocks ? 'entry' : 'helper',
           })),
         );
-        const validated = extensionRegistry.validateProjectLocalPack({
-          ...target,
-          libs: mergedLibs,
-        });
+        const validated = extensionRegistry.validateProjectLocalPack(
+          merged.nextPack,
+        );
         const nextLocal = (curProj.localExtensions ?? []).map((p) =>
           p.id === packId ? validated : p,
         );
@@ -398,12 +399,19 @@ export function useExtensionActions({
             nextLocal,
           );
         }
+        const parts: string[] = [];
+        if (merged.updatedMockModules.length > 0) {
+          parts.push(`mock 假桩 ${merged.updatedMockModules.join(', ')}`);
+        }
+        if (merged.updatedLibModules.length > 0) {
+          parts.push(`libs 脚本库 ${merged.updatedLibModules.join(', ')}`);
+        }
         notify(
-          `已为项目私有包「${validated.name}」附加 ${files.length} 个源码模块（当前共 ${mergedLibs.length} 个 libs[]）`,
+          `已热更新项目私有包「${validated.name}」的${parts.join(' 与 ') || '脚本源码'}`,
         );
       } catch (err) {
         notify(
-          `附加库源码失败：${err instanceof Error ? err.message : String(err)}`,
+          `更新脚本源码失败：${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },
@@ -421,8 +429,8 @@ export function useExtensionActions({
       const target = extensionRegistry.get(packId);
       if (!target) return;
       try {
-        const mergedLibs = mergeAttachedLibFiles(
-          target.libs,
+        const merged = mergeAttachedScriptFilesToPack(
+          target,
           files.map((f) => ({
             moduleName: f.moduleName,
             language: f.language,
@@ -430,10 +438,7 @@ export function useExtensionActions({
             role: f.scanForBlocks ? 'entry' : 'helper',
           })),
         );
-        const updated = extensionRegistry.importPack({
-          ...target,
-          libs: mergedLibs,
-        });
+        const updated = extensionRegistry.importPack(merged.nextPack);
         setExtRevision((r) => r + 1);
         const curProj = getActiveProject(storeRef.current);
         syncModuleConflictsAndRegenerate(
@@ -441,12 +446,19 @@ export function useExtensionActions({
           curProj.enabledCapabilities,
           curProj.localExtensions,
         );
+        const parts: string[] = [];
+        if (merged.updatedMockModules.length > 0) {
+          parts.push(`mock 假桩 ${merged.updatedMockModules.join(', ')}`);
+        }
+        if (merged.updatedLibModules.length > 0) {
+          parts.push(`libs 脚本库 ${merged.updatedLibModules.join(', ')}`);
+        }
         notify(
-          `已为全局扩展包「${updated.name}」附加 ${files.length} 个源码模块（当前共 ${mergedLibs.length} 个 libs[]）`,
+          `已热更新全局扩展包「${updated.name}」的${parts.join(' 与 ') || '脚本源码'}`,
         );
       } catch (err) {
         notify(
-          `附加库源码失败：${err instanceof Error ? err.message : String(err)}`,
+          `更新脚本源码失败：${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },
@@ -541,6 +553,11 @@ export function useExtensionActions({
   const handleImportExtensionJson = useCallback(
     (raw: unknown) => {
       try {
+        const rawId =
+          raw && typeof raw === 'object' && 'id' in raw
+            ? String((raw as { id?: unknown }).id ?? '')
+            : '';
+        const replaced = Boolean(rawId && extensionRegistry.get(rawId));
         const imported = extensionRegistry.importPack(raw);
         setExtRevision((r) => r + 1);
         const curProj = getActiveProject(storeRef.current);
@@ -563,7 +580,9 @@ export function useExtensionActions({
           curProj.localExtensions,
         );
         notify(
-          `已导入并启用全局扩展包「${imported.name}」（${getAllPackBlocks(imported).length} 个积木）`,
+          replaced
+            ? `已热更新全局扩展包「${imported.name}」（${getAllPackBlocks(imported).length} 个积木）`
+            : `已导入并启用全局扩展包「${imported.name}」（${getAllPackBlocks(imported).length} 个积木）`,
         );
       } catch (err) {
         notify(

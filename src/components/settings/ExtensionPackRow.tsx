@@ -182,7 +182,7 @@ export function ExtensionPackRow({
             type="button"
             className="btn-ghost"
             style={{ padding: '4px 6px' }}
-            title="只读查看扩展包 .polyext.json 与脚本源码"
+            title="只读查看扩展包 pack.polyext.json 与独立脚本源码"
             aria-label={`查看 ${pack.name} 源码`}
             onClick={onViewSource}
           >
@@ -197,10 +197,10 @@ export function ExtensionPackRow({
               disabled={editingLocked}
               title={
                 editingLocked
-                  ? '请先停止当前运行再修改库源码'
-                  : `附加或替换此包的真实库源码 (${formatSupportedExtensionsLabel()} -> libs[])`
+                  ? '请先停止当前运行再更新脚本源码'
+                  : `热更新单个 mock / libs 脚本源码 (${formatSupportedExtensionsLabel()}，同名自动覆盖无需压 zip)`
               }
-              aria-label={`为 ${pack.name} 附加库源码`}
+              aria-label={`热更新 ${pack.name} 脚本源码`}
               onClick={onAttachLibs}
             >
               <Paperclip size={13} />
@@ -230,7 +230,7 @@ export function ExtensionPackRow({
               type="button"
               className="btn-ghost"
               style={{ padding: '4px 6px' }}
-              title="导出为独立 .polyext.json"
+              title="导出此扩展包 (.polyext.zip / .json)"
               aria-label={`导出 ${pack.name}`}
               onClick={onExportPack}
             >

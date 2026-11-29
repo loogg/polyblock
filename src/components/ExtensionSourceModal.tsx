@@ -1,10 +1,14 @@
 import { Check, Copy, Download, FileCode2, FileJson, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { backendRegistry } from '../core/backends/registry';
+import {
+  buildPurePackManifestJson,
+  packHasExternalScripts,
+} from '../core/export/packArchive';
 import { getAllPackBlocks } from '../core/extensions/registry';
 import type { PolyExtensionPack } from '../core/extensions/types';
 import { highlightCodeLine } from '../core/highlight';
-import { triggerJsonDownload } from '../hooks/fileDownload';
+import { triggerExtensionPackDownload } from '../hooks/fileDownload';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import type { ScriptLanguageId } from '../types/project';
 
@@ -77,17 +81,17 @@ export function ExtensionSourceModal({
     const jsonBanner =
       !hasMock && libCount === 0
         ? `纯原生语法模板包（${pack.sections.length} 个组件 · ${blockCount} 个积木）：积木通过 code.<lang>.template 直接展开为原生语言语法，无需额外模块文件。`
-        : `标准单轨声明式协议（${pack.sections.length} 个组件 · ${blockCount} 个积木${
-            hasMock ? ` · 含沙箱假桩 ${pack.sandboxMock!.moduleName}` : ''
-          }${libCount > 0 ? ` · 含 ${libCount} 个真实脚本库` : ''}）。可点击右上角导出后修改并导入为项目私有/锁定扩展包。`;
+        : `标准扩展包目录清单（${pack.sections.length} 个组件 · ${blockCount} 个积木${
+            hasMock ? ` · 含独立假桩 mock/${pack.sandboxMock!.moduleName}.*` : ''
+          }${libCount > 0 ? ` · 含 ${libCount} 个独立脚本库 libs/*` : ''}）：配置与脚本严格分离，导出为 .polyext.zip 解压即可直接编辑源码。`;
 
     list.push({
       id: 'json',
-      label: `${pack.id}.polyext.json`,
-      badge: 'JSON 配置',
+      label: hasMock || libCount > 0 ? 'pack.polyext.json' : `${pack.id}.polyext.json`,
+      badge: 'JSON 清单',
       kind: 'json',
       banner: jsonBanner,
-      content: JSON.stringify(pack, null, 2),
+      content: JSON.stringify(buildPurePackManifestJson(pack), null, 2),
     });
 
     if (pack.sandboxMock) {
@@ -159,9 +163,11 @@ export function ExtensionSourceModal({
     }
   };
 
-  const handleDownloadJson = () => {
-    triggerJsonDownload(`${pack.id}.polyext.json`, pack);
-    onNotify(`已导出 ${pack.id}.polyext.json（修改后可导入为项目私有/锁定包）`);
+  const hasExternalScripts = packHasExternalScripts(pack);
+
+  const handleDownloadPack = () => {
+    const fileName = triggerExtensionPackDownload(pack);
+    onNotify(`已导出 ${fileName}（解压修改后可重新导入）`);
   };
 
   return (
@@ -212,11 +218,15 @@ export function ExtensionSourceModal({
               type="button"
               className="btn-outline"
               style={{ padding: '4px 9px', fontSize: 11.5 }}
-              title="导出完整 .polyext.json 供参考或修改为项目私有/锁定扩展包"
-              onClick={handleDownloadJson}
+              title={
+                hasExternalScripts
+                  ? '导出标准扩展包压缩包 (.polyext.zip，含 pack.polyext.json 与独立 mock/libs 脚本)'
+                  : '导出纯配置扩展包 (.polyext.json)'
+              }
+              onClick={handleDownloadPack}
             >
               <Download size={12} />
-              <span>导出 JSON</span>
+              <span>{hasExternalScripts ? '导出扩展包 (.zip)' : '导出 JSON'}</span>
             </button>
             <button
               type="button"

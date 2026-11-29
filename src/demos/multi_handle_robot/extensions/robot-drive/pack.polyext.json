@@ -196,10 +196,10 @@
   ],
   "sandboxMock": {
     "moduleName": "drive",
-    "sources": {
-      "lua": "\nlocal M = {}\nfunction M.set_wheels(l, r)\n  if __poly_sim_get(\"estop\") == true then\n    __poly_sim_set(\"moving\", false)\n    __poly_sim_set(\"left_speed\", 0)\n    __poly_sim_set(\"right_speed\", 0)\n    __poly_sim_set(\"drive_log:append\", \"[ESTOP] 急停锁定中，拒绝动力输出\")\n    return\n  end\n  local lv = math.max(0, math.min(100, math.floor(tonumber(l) or 0)))\n  local rv = math.max(0, math.min(100, math.floor(tonumber(r) or 0)))\n  __poly_sim_set(\"left_speed\", lv)\n  __poly_sim_set(\"right_speed\", rv)\n  __poly_sim_set(\"moving\", (lv > 0 or rv > 0))\n  __poly_sim_set(\"drive_log:append\", \"wheels(L=\" .. tostring(lv) .. \"%, R=\" .. tostring(rv) .. \"%)\")\nend\nfunction M.stop()\n  __poly_sim_set(\"left_speed\", 0)\n  __poly_sim_set(\"right_speed\", 0)\n  __poly_sim_set(\"moving\", false)\n  __poly_sim_set(\"drive_log:append\", \"[STOP] 双轮动力已归零\")\nend\nfunction M.battery()\n  local v = tonumber(__poly_sim_get(\"battery\"))\n  return v or 86\nend\nfunction M.is_estop()\n  return __poly_sim_get(\"estop\") == true\nend\nreturn M\n",
-      "python": "\nimport _poly\ndef set_wheels(l, r):\n    if _poly.sim_get(\"estop\") is True:\n        _poly.sim_set(\"moving\", False)\n        _poly.sim_set(\"left_speed\", 0)\n        _poly.sim_set(\"right_speed\", 0)\n        _poly.sim_set(\"drive_log:append\", \"[ESTOP] 急停锁定中，拒绝动力输出\")\n        return\n    lv = max(0, min(100, int(float(l))))\n    rv = max(0, min(100, int(float(r))))\n    _poly.sim_set(\"left_speed\", lv)\n    _poly.sim_set(\"right_speed\", rv)\n    _poly.sim_set(\"moving\", lv > 0 or rv > 0)\n    _poly.sim_set(\"drive_log:append\", f\"wheels(L={lv}%, R={rv}%)\")\ndef stop():\n    _poly.sim_set(\"left_speed\", 0)\n    _poly.sim_set(\"right_speed\", 0)\n    _poly.sim_set(\"moving\", False)\n    _poly.sim_set(\"drive_log:append\", \"[STOP] 双轮动力已归零\")\ndef battery():\n    v = _poly.sim_get(\"battery\")\n    return int(v) if v is not None else 86\ndef is_estop():\n    return _poly.sim_get(\"estop\") is True\n",
-      "js": "const _poly = require(\"_poly\");\nmodule.exports = {\n  set_wheels(l, r) {\n    if (_poly.sim_get(\"estop\") === true) {\n      _poly.sim_set(\"moving\", false);\n      _poly.sim_set(\"left_speed\", 0);\n      _poly.sim_set(\"right_speed\", 0);\n      _poly.sim_set(\"drive_log:append\", \"[ESTOP] 急停锁定中，拒绝动力输出\");\n      return;\n    }\n    const lv = Math.max(0, Math.min(100, Math.floor(Number(l) || 0)));\n    const rv = Math.max(0, Math.min(100, Math.floor(Number(r) || 0)));\n    _poly.sim_set(\"left_speed\", lv);\n    _poly.sim_set(\"right_speed\", rv);\n    _poly.sim_set(\"moving\", lv > 0 || rv > 0);\n    _poly.sim_set(\"drive_log:append\", `wheels(L=${lv}%, R=${rv}%)`);\n  },\n  stop() {\n    _poly.sim_set(\"left_speed\", 0);\n    _poly.sim_set(\"right_speed\", 0);\n    _poly.sim_set(\"moving\", false);\n    _poly.sim_set(\"drive_log:append\", \"[STOP] 双轮动力已归零\");\n  },\n  battery() {\n    const v = Number(_poly.sim_get(\"battery\"));\n    return Number.isFinite(v) ? Math.trunc(v) : 86;\n  },\n  is_estop() {\n    return _poly.sim_get(\"estop\") === true;\n  },\n};"
+    "files": {
+      "lua": "mock/drive.lua",
+      "python": "mock/drive.py",
+      "js": "mock/drive.js"
     }
   },
   "simWidgets": [
@@ -272,5 +272,6 @@
         "trigger": "change"
       }
     }
-  ]
+  ],
+  "$schema": "../../../../../schemas/polyext.schema.json"
 }

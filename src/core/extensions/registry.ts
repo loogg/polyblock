@@ -15,6 +15,7 @@ import {
   isCurrentHandleScriptEntry,
 } from '../blocks/workspaceContextBridge';
 import { hasCapability } from '../capabilities/matching';
+import { idbDelete, idbGet, idbSet } from '../storage/indexedDbStore';
 import { DEFAULT_EXTENSION_PACKS } from './defaultPacks';
 import {
   DEFAULT_PACK_TOOLBOX_ORDER,
@@ -769,7 +770,7 @@ function buildToolboxBlocksForSection(
 }
 
 class ExtensionRegistry {
-  /** Global extension packs (initialized from `src/packs/` defaults + localStorage delta, 100% equal rights). */
+  /** Global extension packs (initialized from `src/packs/` defaults + IndexedDB delta, 100% equal rights). */
   private readonly packs = new Map<string, PolyExtensionPack>();
   /** Default seed pack IDs explicitly removed by the user (cleared on `resetToDefaults()`). */
   private readonly removedDefaultIds = new Set<string>();
@@ -826,6 +827,45 @@ class ExtensionRegistry {
     return Array.from(merged.values());
   }
 
+  private applyPersistedPatch(parsed: unknown): void {
+    if (!parsed || typeof parsed !== 'object') return;
+    const patch = parsed as PersistedPacksPatch;
+    if (Array.isArray(patch.removedIds)) {
+      for (const rid of patch.removedIds) {
+        if (typeof rid === 'string' && DEFAULT_PACK_JSON_BY_ID.has(rid)) {
+          this.removedDefaultIds.add(rid);
+          this.packs.delete(rid);
+        }
+      }
+    }
+    if (Array.isArray(patch.packs)) {
+      for (const item of patch.packs) {
+        try {
+          const valid = validateExtensionPack(item);
+          this.removedDefaultIds.delete(valid.id);
+          this.register(valid, false);
+        } catch {
+          // ignore corrupted entry
+        }
+      }
+    }
+  }
+
+  /** Pre-boot async hydration of global extension pack diffs from IndexedDB. */
+  async hydrateFromIndexedDb(): Promise<void> {
+    this.ensureInitialized();
+    try {
+      const fromIdb = await idbGet<PersistedPacksPatch>(
+        STORAGE_GLOBAL_EXTENSIONS_KEY,
+      );
+      if (fromIdb) {
+        this.applyPersistedPatch(fromIdb);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   ensureInitialized(): void {
     if (this.initialized) return;
     this.initialized = true;
@@ -833,42 +873,12 @@ class ExtensionRegistry {
     for (const pack of DEFAULT_EXTENSION_PACKS) {
       this.register(pack, false);
     }
-
-    try {
-      const raw = localStorage.getItem(STORAGE_GLOBAL_EXTENSIONS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PersistedPacksPatch;
-        if (parsed && typeof parsed === 'object') {
-          if (Array.isArray(parsed.removedIds)) {
-            for (const rid of parsed.removedIds) {
-              if (typeof rid === 'string' && DEFAULT_PACK_JSON_BY_ID.has(rid)) {
-                this.removedDefaultIds.add(rid);
-                this.packs.delete(rid);
-              }
-            }
-          }
-          if (Array.isArray(parsed.packs)) {
-            for (const item of parsed.packs) {
-              try {
-                const valid = validateExtensionPack(item);
-                this.removedDefaultIds.delete(valid.id);
-                this.register(valid, false);
-              } catch {
-                // ignore corrupted entry
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore storage errors in test/private envs
-    }
   }
 
   /**
    * Returns true if `pack` is byte-identical to an unmodified default seed pack in `src/packs/`.
    * Pure content equality (zero privileged built-in identity): used only to skip redundant
-   * `localStorage` diff copies for unchanged default seed packs.
+   * IndexedDB diff copies for unchanged default seed packs.
    */
   isSameAsDefault(pack: PolyExtensionPack): boolean {
     const defaultJson = DEFAULT_PACK_JSON_BY_ID.get(pack.id);
@@ -991,30 +1001,24 @@ class ExtensionRegistry {
     for (const pack of DEFAULT_EXTENSION_PACKS) {
       this.register(pack, false);
     }
-    try {
-      localStorage.removeItem(STORAGE_GLOBAL_EXTENSIONS_KEY);
-    } catch {
-      // ignore storage errors
-    }
+    void idbDelete(STORAGE_GLOBAL_EXTENSIONS_KEY);
   }
 
   private persistCatalogPatch(): void {
-    try {
-      const changedPacks = Array.from(this.packs.values()).filter(
-        (p) => !this.isSameAsDefault(p),
-      );
-      const removedIds = Array.from(this.removedDefaultIds);
-      if (changedPacks.length === 0 && removedIds.length === 0) {
-        localStorage.removeItem(STORAGE_GLOBAL_EXTENSIONS_KEY);
-      } else {
-        localStorage.setItem(
-          STORAGE_GLOBAL_EXTENSIONS_KEY,
-          JSON.stringify({ packs: changedPacks, removedIds }),
-        );
-      }
-    } catch {
-      // ignore quota errors
+    const changedPacks = Array.from(this.packs.values()).filter(
+      (p) => !this.isSameAsDefault(p),
+    );
+    const removedIds = Array.from(this.removedDefaultIds);
+
+    if (changedPacks.length === 0 && removedIds.length === 0) {
+      void idbDelete(STORAGE_GLOBAL_EXTENSIONS_KEY);
+      return;
     }
+
+    void idbSet<PersistedPacksPatch>(STORAGE_GLOBAL_EXTENSIONS_KEY, {
+      packs: changedPacks,
+      removedIds,
+    });
   }
 
   /** Lists all packs currently registered in the global catalog (never includes project-embedded packs). */

@@ -52,6 +52,7 @@ import {
 import {
   addHandleToProject,
   addScriptToHandle,
+  clearWorkspaceStorePersistence,
   countProjectScripts,
   createDefaultWorkspaceStore,
   deleteHandleFromProject,
@@ -72,7 +73,6 @@ import {
   renameScriptInHandle,
   saveWorkspaceStore,
   setHandleChannelPoolConfig,
-  STORAGE_STORE_V9_KEY,
   updateHandleById,
   updateProjectById,
 } from '../core/projects/store';
@@ -189,11 +189,11 @@ export function useProjectStore({
   languageRef.current = language;
   breakpointsRef.current = breakpoints;
 
-  // Debounced workspace persistence with immediate pagehide/beforeunload flush
+  // Debounced IndexedDB workspace persistence with immediate visibilitychange / pagehide / beforeunload flush
   useEffect(() => {
     const timer = window.setTimeout(() => {
       saveWorkspaceStore(store);
-    }, 350);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [store]);
 
@@ -201,9 +201,16 @@ export function useProjectStore({
     const flushOnUnload = () => {
       saveWorkspaceStore(storeRef.current);
     };
+    const flushOnHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        saveWorkspaceStore(storeRef.current);
+      }
+    };
+    document.addEventListener('visibilitychange', flushOnHidden);
     window.addEventListener('pagehide', flushOnUnload);
     window.addEventListener('beforeunload', flushOnUnload);
     return () => {
+      document.removeEventListener('visibilitychange', flushOnHidden);
       window.removeEventListener('pagehide', flushOnUnload);
       window.removeEventListener('beforeunload', flushOnUnload);
       saveWorkspaceStore(storeRef.current);
@@ -1167,7 +1174,7 @@ export function useProjectStore({
         );
       } else if (missingPackIds.length > 0) {
         notify(
-          `已导入纯工程「${imported.name}」，但当前环境缺少扩展包：${missingPackIds.join('、')}，请导入对应 .polyext.json`,
+          `已导入纯工程「${imported.name}」，但当前环境缺少扩展包：${missingPackIds.join('、')}，请通过「导入文件夹」或 .polyext.zip 补齐对应扩展包`,
         );
       } else {
         notify(
@@ -1190,7 +1197,7 @@ export function useProjectStore({
       notify('请先停止当前运行再重置示例');
       return;
     }
-    localStorage.removeItem(STORAGE_STORE_V9_KEY);
+    clearWorkspaceStorePersistence();
     const freshStore = createDefaultWorkspaceStore();
     setStore(freshStore);
     mountScriptIntoCanvas(freshStore);

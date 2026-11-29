@@ -13,6 +13,7 @@ import {
   validateTargetProfile,
 } from '../capabilities/registry';
 import { validateExtensionPack } from '../extensions/registry';
+import { idbDelete, idbGet, idbSet } from '../storage/indexedDbStore';
 import type {
   PolyExtensionPack,
   ResolvedHandleChannelPoolSpec,
@@ -642,45 +643,71 @@ export function countProjectScripts(project: ProjectModel): number {
   return project.handles.reduce((acc, h) => acc + h.scripts.length, 0);
 }
 
-export function loadWorkspaceStore(): WorkspaceStoreState {
+let hydratedStoreCache: WorkspaceStoreState | null = null;
+
+function normalizeWorkspaceStorePayload(
+  parsed: unknown,
+): WorkspaceStoreState | null {
+  if (!parsed || typeof parsed !== 'object') return null;
+  const candidate = parsed as WorkspaceStoreState;
+  if (
+    candidate.version === 3 &&
+    Array.isArray(candidate.projects) &&
+    candidate.projects.length > 0 &&
+    candidate.projects.every(
+      (p) =>
+        Array.isArray(p.handles) &&
+        p.handles.length > 0 &&
+        p.handles.every((h) => Array.isArray(h.scripts) && h.scripts.length > 0),
+    )
+  ) {
+    targetProfileRegistry.ensureInitialized();
+    return {
+      ...candidate,
+      projects: candidate.projects.map((p) =>
+        normalizeLoadedV3Project(p as unknown as Record<string, unknown>),
+      ),
+    };
+  }
+  return null;
+}
+
+/**
+ * Pre-boot async hydration from IndexedDB.
+ * Populates `hydratedStoreCache` so `loadWorkspaceStore()` returns synchronously without UI flash.
+ */
+export async function hydrateWorkspaceStoreFromIndexedDb(): Promise<
+  'indexeddb' | 'default'
+> {
   try {
-    const rawCurrent = localStorage.getItem(STORAGE_STORE_V9_KEY);
-    if (rawCurrent) {
-      const parsed = JSON.parse(rawCurrent) as WorkspaceStoreState;
-      if (
-        parsed &&
-        parsed.version === 3 &&
-        Array.isArray(parsed.projects) &&
-        parsed.projects.length > 0 &&
-        parsed.projects.every(
-          (p) =>
-            Array.isArray(p.handles) &&
-            p.handles.length > 0 &&
-            p.handles.every((h) => Array.isArray(h.scripts) && h.scripts.length > 0),
-        )
-      ) {
-        targetProfileRegistry.ensureInitialized();
-        return {
-          ...parsed,
-          projects: parsed.projects.map((p) =>
-            normalizeLoadedV3Project(p as unknown as Record<string, unknown>),
-          ),
-        };
-      }
+    const fromIdb = await idbGet<unknown>(STORAGE_STORE_V9_KEY);
+    const normalizedIdb = normalizeWorkspaceStorePayload(fromIdb);
+    if (normalizedIdb) {
+      hydratedStoreCache = normalizedIdb;
+      return 'indexeddb';
     }
   } catch {
-    // fall through to clean defaults
+    // fall through cleanly to defaults
   }
+  hydratedStoreCache = null;
+  return 'default';
+}
 
+export function loadWorkspaceStore(): WorkspaceStoreState {
+  if (hydratedStoreCache) {
+    return hydratedStoreCache;
+  }
   return createDefaultWorkspaceStore();
 }
 
 export function saveWorkspaceStore(store: WorkspaceStoreState): void {
-  try {
-    localStorage.setItem(STORAGE_STORE_V9_KEY, JSON.stringify(store));
-  } catch {
-    // ignore storage quota errors
-  }
+  hydratedStoreCache = store;
+  void idbSet(STORAGE_STORE_V9_KEY, store);
+}
+
+export function clearWorkspaceStorePersistence(): void {
+  hydratedStoreCache = null;
+  void idbDelete(STORAGE_STORE_V9_KEY);
 }
 
 /* ============================================================================

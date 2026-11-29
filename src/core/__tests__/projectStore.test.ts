@@ -17,6 +17,7 @@ import {
   addHandleToProject,
   addScriptToHandle,
   applyTargetProfileToProject,
+  clearWorkspaceStorePersistence,
   createDefaultWorkspaceStore,
   deleteHandleFromProject,
   deleteProjectFromStore,
@@ -27,12 +28,16 @@ import {
   duplicateScriptInHandle,
   getActiveHandle,
   getHandleChannelPoolConfig,
+  hydrateWorkspaceStoreFromIndexedDb,
   instantiateProjectFromTemplate,
+  loadWorkspaceStore,
   parseImportedProject,
   renameHandleInProject,
   renameScriptInHandle,
   sanitizeScriptName,
+  saveWorkspaceStore,
   setHandleChannelPoolConfig,
+  STORAGE_STORE_V9_KEY,
   updateHandleById,
 } from '../projects/store';
 import type { WorkspaceStoreState } from '../../types/project';
@@ -370,5 +375,109 @@ describe('v3 Three-Tier Project -> Handle -> Script Store & Target Profiles', ()
     setActiveHandleSharedVariables(null);
     expect(emptyPy).not.toContain('led_on = None');
     expect(emptyPy).not.toContain('ticks = None');
+  });
+
+  it('persists and hydrates workspace store purely via IndexedDB', async () => {
+    const customProj = instantiateProjectFromTemplate('blank_project');
+    customProj.name = '纯 IndexedDB 持久化测试';
+    const sampleStore: WorkspaceStoreState = {
+      version: 3,
+      activeProjectId: customProj.id,
+      projects: [customProj],
+    };
+
+    // Lightweight in-memory IDBFactory mock for Node test environment
+    const kv = new Map<string, unknown>();
+    const prevIdb = (globalThis as Record<string, unknown>).indexedDB;
+    const mockDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => ({}),
+      close: () => {},
+      transaction: () => {
+        const tx: {
+          oncomplete: (() => void) | null;
+          onerror: (() => void) | null;
+          onabort: (() => void) | null;
+          objectStore: () => {
+            get: (key: string) => { result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null };
+            put: (value: unknown, key: string) => void;
+            delete: (key: string) => void;
+          };
+        } = {
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore: () => ({
+            get: (key: string) => {
+              const req: { result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                result: kv.get(key),
+                onsuccess: null,
+                onerror: null,
+              };
+              queueMicrotask(() => req.onsuccess?.());
+              return req;
+            },
+            put: (value: unknown, key: string) => {
+              kv.set(key, structuredClone(value));
+              queueMicrotask(() => tx.oncomplete?.());
+            },
+            delete: (key: string) => {
+              kv.delete(key);
+              queueMicrotask(() => tx.oncomplete?.());
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: {
+        open: () => {
+          const req: {
+            result: unknown;
+            onupgradeneeded: (() => void) | null;
+            onsuccess: (() => void) | null;
+            onerror: (() => void) | null;
+            onblocked: (() => void) | null;
+          } = {
+            result: mockDb,
+            onupgradeneeded: null,
+            onsuccess: null,
+            onerror: null,
+            onblocked: null,
+          };
+          queueMicrotask(() => req.onsuccess?.());
+          return req;
+        },
+      },
+    });
+
+    try {
+      saveWorkspaceStore(sampleStore);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(kv.has(STORAGE_STORE_V9_KEY)).toBe(true);
+
+      // Re-hydrate cleanly from IndexedDB
+      const mode = await hydrateWorkspaceStoreFromIndexedDb();
+      expect(mode).toBe('indexeddb');
+      expect(loadWorkspaceStore().projects[0].name).toBe('纯 IndexedDB 持久化测试');
+
+      // Clearing persistence deletes the IndexedDB record
+      clearWorkspaceStorePersistence();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(kv.has(STORAGE_STORE_V9_KEY)).toBe(false);
+      expect(await hydrateWorkspaceStoreFromIndexedDb()).toBe('default');
+    } finally {
+      clearWorkspaceStorePersistence();
+      if (prevIdb === undefined) {
+        delete (globalThis as Record<string, unknown>).indexedDB;
+      } else {
+        Object.defineProperty(globalThis, 'indexedDB', {
+          configurable: true,
+          value: prevIdb,
+        });
+      }
+    }
   });
 });

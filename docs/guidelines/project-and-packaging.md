@@ -4,9 +4,9 @@
 
 ---
 
-## 1. 全资产成品 JSON 化与彻底平权（零 `isBuiltin` 特权）
+## 1. 全资产标准目录化与彻底平权（零 `isBuiltin` 特权）
 
-- `src/packs/*.polyext.json`、`src/boards/*.polyboard.json`、`src/demos/<demo>/` 与 `src/templates/` 仅作为**出厂默认种子清单**，与用户导出文件保持 100% 同构，经统一 `manifest.json` 顺序清单与同一套校验器加载。
+- `src/packs/<id>/`、`src/boards/*.polyboard.json`、`src/demos/<demo>/` 与 `src/templates/` 仅作为**出厂默认种子清单**，与用户导出文件保持 100% 同构，经统一 `manifest.json` 顺序清单与同一套校验器加载。
 - **彻底禁止 `builtin` 字段与特权判定**：
   - 便携 JSON 协议严禁出现 `builtin` 字段；
   - 运行时与 UI 严禁区分“内置包 vs 自定义包”，严禁保留 `RT_PACK` / `VIRTUAL_BOARD_PACK` / `CAP_RT*` / `'generic-script'` 等硬编码包/板型 ID 常量。
@@ -17,36 +17,53 @@
 
 ## 2. 元数据声明式驱动（零硬编码扫描）
 
-- 扩展包的能力开关、帽块生命周期/保活（`hat.mode` / `hat.keepsAlive`）、模拟控件事件（`simWidgets[].emitEvent`）、句柄通道池（`handleConfigs`）、运行时监控（`sections[].runtimeMonitor`）统一由 `.polyext.json` / `.polyboard.json` 声明驱动。
+- 扩展包的能力开关、帽块生命周期/保活（`hat.mode` / `hat.keepsAlive`）、模拟控件事件（`simWidgets[].emitEvent`）、句柄通道池（`handleConfigs`）、运行时监控（`sections[].runtimeMonitor`）统一由 `pack.polyext.json` / `.polyboard.json` 声明驱动。
 - **严禁**在编译器、Worker、调度器或 UI 中按具体包 ID、具体积木名或具体外设事件名写特例分支；若发现需要给某个默认包开特例，一律补齐声明式协议字段。
-- 多语言声明（`imports`、`code`、`sources`、`hat.condition`、`hat.branchComment`）统一按 `Record<ScriptLanguageId, ...>` 映射，严禁写死二元语言键。
+- 多语言声明（`imports`、`code`、`files` / 内存水合 `sources`、`hat.condition`、`hat.branchComment`）统一按 `Record<ScriptLanguageId, ...>` 映射，严禁写死二元语言键。
 
 ---
 
-## 3. 标准工程目录与零嵌套协议
+## 3. 标准目录协议：零 JSON 套 JSON & 零 JSON 套代码字符串
 
-### 3.1 零 JSON 套 JSON
-- `project.polyblock.json` **严禁内嵌任何扩展包或板型定义正文**（禁止出现 `localExtensions` / `bundledExtensions` / `localTargetProfile` 等内嵌资产字段）。
-- 它只记录项目元数据、目标语言（`language`）、引用 ID（`targetProfileId`、`enabledCapabilities`）以及句柄与脚本数据。
+### 3.1 双重解耦铁律
+- **工程文件零嵌套 JSON**：`project.polyblock.json` **严禁内嵌任何扩展包或板型定义正文**（禁止出现 `localExtensions` / `bundledExtensions` / `localTargetProfile` 等内嵌资产字段）；它只记录项目元数据、目标语言（`language`）、引用 ID（`targetProfileId`、`enabledCapabilities`）以及句柄与脚本数据。
+- **扩展包清单零内嵌代码字符串**：磁盘上的 `pack.polyext.json` **严禁出现 `sources` 代码字符串**；`sandboxMock` 与 `libs[]` 必须通过 `files` 映射指向包目录内的真实独立脚本文件（`mock/<module>.<ext>`、`libs/<module>.<ext>`），在加载时由 `packArchive.ts` 统一水合至内存供沙箱与编译器消费。
 
 ### 3.2 100% 同构目录结构
-仓库演示工程（`src/demos/<demoId>/`）与完整工程归档（`.polyblock.zip`）保持完全一致的目录布局：
 
-```text
-<project-root>/
-├── project.polyblock.json          # 纯工程配置与积木脚本（仅存引用 ID）
-├── extensions/<id>.polyext.json    # 项目实际引用的独立扩展包文件
-└── boards/<id>.polyboard.json      # 项目锁定的独立目标板型文件（可选）
-```
+1. **标准扩展包目录 / `.polyext.zip`**（`src/packs/<id>/`、`src/templates/sample-extension/`、独立导入导出 `<id>.polyext.zip` 与工程内 `extensions/<id>/` 100% 同构）：
+   ```text
+   <pack-id>/
+   ├── pack.polyext.json           # 纯声明式清单（sandboxMock / libs 仅含 files 相对路径）
+   ├── mock/<module>.<ext>         # 可选：独立 sandboxMock 假桩脚本（仅浏览器沙箱）
+   └── libs/<module>.<ext>         # 可选：独立真实脚本库文件（沙箱与真机导出共用）
+   ```
+   > 无 `sandboxMock` 且无 `libs[]` 的**纯模板扩展包**不含外部脚本文件，支持直接以单文件 `<id>.polyext.json` 导入导出。
+
+2. **标准工程目录 / `.polyblock.zip`**（仓库演示工程 `src/demos/<demoId>/` 与完整工程归档 `.polyblock.zip` 100% 同构）：
+   ```text
+   <project-root>/
+   ├── project.polyblock.json                # 纯工程配置与积木脚本（仅存引用 ID）
+   ├── extensions/<id>/
+   │   ├── pack.polyext.json                 # 项目实际引用的独立扩展包清单
+   │   ├── mock/<module>.<ext>               # 可选：沙箱假桩脚本
+   │   └── libs/<module>.<ext>               # 可选：真实脚本库
+   └── boards/<id>.polyboard.json            # 项目锁定的独立目标板型文件（可选）
+   ```
 
 ---
 
 ## 4. 两类导出边界与严格版本锁定
 
-1. **PolyBlock 工程归档（源文件，用于分享与重新编辑）**：
+1. **PolyBlock 工程与扩展归档（源文件，用于分享与重新编辑）**：
+   - **扩展包 `.polyext.zip` / 文件夹导入 / 单文件热更新**：
+     - 导出按是否含 `sandboxMock` / `libs[]` 自动输出 `.polyext.zip` 或纯模板 `.polyext.json`；
+     - 导入同时支持 `.polyext.zip`、浏览器直选本地扩展包目录（「导入文件夹」，免压 `.zip`）以及 OS 压缩单层外包目录自动解套；
+     - **零打包单文件热覆盖**：对已存在的扩展包，直接上传单个 `.lua/.py/.js` 脚本可按 `moduleName` 自动热更新 `sandboxMock`（`mock/`）或 `libs[]`；单独上传已编辑的同 `id` `pack.polyext.json` 可自动复用已有包内脚本源码完成清单热更新；仍严格拒绝旧式内嵌 `sources` JSON。
    - **纯工程文件 `.polyblock.json`**：仅保存引用 ID 与积木数据，零内嵌包。
-   - **完整工程包 `.polyblock.zip`**：打包项目实际引用的**全部**扩展包（含全局包快照，零默认包特判）与精确匹配 `targetProfileId` 的目标板型（若原板型不存在则不写入错配回退板型）。
-   - **导入严格版本锁定（Strict Version Pinning）**：导入 `.polyblock.zip` 时，随包的 `extensions/*.polyext.json` 与 `boards/*.polyboard.json` 严格锁定在**该项目的本地覆盖作用域**内，**绝不污染全局库**；全局库后续升级不会破坏旧工程，用户亦可随时解除锁定回退全局版。
+   - **完整工程包 `.polyblock.zip` / 工程文件夹导入**：按标准目录结构打包项目实际引用的**全部**扩展包（`extensions/<id>/pack.polyext.json` + 独立 `mock/` 与 `libs/`，零默认包特判）与精确匹配 `targetProfileId` 的目标板型；支持 `.polyblock.zip` 与「导入文件夹」两种方式导入。
+   - **导入严格版本锁定（Strict Version Pinning）**：导入 `.polyblock.zip` 或工程文件夹时，随包的 `extensions/<id>/` 与 `boards/*.polyboard.json` 严格锁定在**该项目的本地覆盖作用域**内，**绝不污染全局库**；全局库后续升级不会破坏旧工程，用户亦可随时解除锁定回退全局版。
+   - **本地持久化底座**：多工程工作区、全局扩展包与板型差分统一基于浏览器 **`IndexedDB`**（[`indexedDbStore.ts`](../../src/core/storage/indexedDbStore.ts)）在 [`src/main.tsx`](../../src/main.tsx) 启动渲染前并行水合与持久化；`src/core/` 严禁引入 `localStorage`。
 2. **目标真机部署代码（编译产物，直接给设备运行）**：
    - 仅导出**当前项目选定目标语言**的纯净脚本（单脚本 / 当前句柄 `.zip` / 全部句柄 `.zip`）与胜出的真实 `libs`。
    - **严格剥离 `sandboxMock`**，不掺入多语言目录或 `.polyblock.json` 源文件。

@@ -162,9 +162,9 @@ export interface ProjectModel {
   /** Unified list of enabled runtime capabilities & peripheral/extension pack IDs for this project. */
   enabledCapabilities: string[];
   /**
-   * Project-scoped / version-locked extension packs (in-workspace mirror of `<project>/extensions/*.polyext.json`).
-   * Strictly excluded from pure `project.polyblock.json` files and packaged as standalone
-   * `extensions/<id>.polyext.json` files inside `.polyblock.zip` archives.
+   * Project-scoped / version-locked extension packs (in-workspace mirror of `<project>/extensions/<id>/pack.polyext.json` + `mock/` + `libs/`).
+   * Strictly excluded from pure `project.polyblock.json` files and packaged as standard
+   * `extensions/<id>/` directories inside `.polyblock.zip` archives.
    */
   localExtensions?: PolyExtensionPack[];
   /**

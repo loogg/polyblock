@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FileCode2,
+  FolderUp,
   Paperclip,
   RotateCcw,
   Square,
@@ -28,6 +29,10 @@ import {
   SAMPLE_CUSTOM_BOARD_TEMPLATE,
   targetProfileRegistry,
 } from '../../core/capabilities/registry';
+import {
+  parseImportedExtensionPackFile,
+  parseImportedExtensionPackFiles,
+} from '../../core/export/packArchive';
 import { SAMPLE_CUSTOM_EXTENSION_TEMPLATE } from '../../core/extensions/defaultPacks';
 import { inspectPackImportSourceMatch } from '../../core/extensions/moduleResolver';
 import {
@@ -47,7 +52,11 @@ import {
   type UploadedScriptLibFile,
 } from '../../core/extensions/scriptLibScanner';
 import type { PolyExtensionPack } from '../../core/extensions/types';
-import { triggerJsonDownload } from '../../hooks/fileDownload';
+import {
+  readDirectoryFileList,
+  triggerExtensionPackDownload,
+  triggerJsonDownload,
+} from '../../hooks/fileDownload';
 import { useLanguagePluginsRevision } from '../../hooks/useLanguagePlugins';
 import type { ScriptLanguageId, TargetProfile } from '../../types/project';
 import { ExtensionSourceModal } from '../ExtensionSourceModal';
@@ -103,6 +112,7 @@ export function ExtensionsPage({
     scopeLabel: string;
   } | null>(null);
   const extFileInputRef = useRef<HTMLInputElement | null>(null);
+  const extFolderInputRef = useRef<HTMLInputElement | null>(null);
   const boardFileInputRef = useRef<HTMLInputElement | null>(null);
   const attachLibsInputRef = useRef<HTMLInputElement | null>(null);
   const [attachTargetPackId, setAttachTargetPackId] = useState<string | null>(null);
@@ -114,22 +124,37 @@ export function ExtensionsPage({
   const supportedExtAccept = getSupportedScriptAcceptAttr();
   const supportedExtLabel = formatSupportedExtensionsLabel();
 
-  const handleImportExtFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportExtFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as unknown;
-        onImportExtensionJson(parsed);
-      } catch (err) {
-        onNotify(
-          `导入扩展包失败：${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    };
-    reader.readAsText(file, 'utf-8');
     e.target.value = '';
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const pack = await parseImportedExtensionPackFile(bytes, {
+        findExistingPack: (id) => extensionRegistry.get(id),
+      });
+      onImportExtensionJson(pack);
+    } catch (err) {
+      onNotify(
+        `导入扩展包失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const handleImportExtFolder = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const { entries } = await readDirectoryFileList(files);
+      const pack = parseImportedExtensionPackFiles(entries);
+      onImportExtensionJson(pack);
+    } catch (err) {
+      onNotify(
+        `导入扩展包文件夹失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleImportBoardFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -378,10 +403,10 @@ export function ExtensionsPage({
               disabled={editingLocked}
               title={
                 editingLocked
-                  ? '请先停止当前运行再修改库源码'
-                  : `附加或替换此包的真实库源码 (${supportedExtLabel} -> libs[])`
+                  ? '请先停止当前运行再更新脚本源码'
+                  : `热更新单个 mock / libs 脚本源码 (${supportedExtLabel}，同名自动覆盖无需压 zip)`
               }
-              aria-label={`为 ${pack.name} 附加库源码`}
+              aria-label={`热更新 ${pack.name} 脚本源码`}
               onClick={() => {
                 setAttachTargetPackId(pack.id);
                 attachLibsInputRef.current?.click();
@@ -393,11 +418,11 @@ export function ExtensionsPage({
               type="button"
               className="btn-ghost"
               style={{ padding: '4px 6px' }}
-              title="导出此全局扩展包 (.polyext.json) 分享或修改"
+              title="导出此全局扩展包 (.polyext.zip / .json) 分享或修改"
               aria-label={`导出扩展包 ${pack.name}`}
               onClick={() => {
-                triggerJsonDownload(`${pack.id}.polyext.json`, pack);
-                onNotify(`已导出全局扩展包 ${pack.id}.polyext.json`);
+                const fileName = triggerExtensionPackDownload(pack);
+                onNotify(`已导出全局扩展包 ${fileName}`);
               }}
             >
               <Download size={13} />
@@ -466,11 +491,29 @@ export function ExtensionsPage({
               type="button"
               className="btn-outline"
               disabled={editingLocked}
-              title={editingLocked ? '请先停止当前运行再导入扩展包' : undefined}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再导入扩展包'
+                  : '导入 .polyext.zip、纯模板 .polyext.json，或同 ID 单独修改后的 pack.polyext.json'
+              }
               onClick={() => extFileInputRef.current?.click()}
             >
               <Upload size={14} />
-              <span>导入 .polyext.json</span>
+              <span>导入扩展包 (.zip/.json)</span>
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              disabled={editingLocked}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再导入扩展包目录'
+                  : '直接选择本地扩展包文件夹（免压缩 .zip，同 ID 自动热覆盖）'
+              }
+              onClick={() => extFolderInputRef.current?.click()}
+            >
+              <FolderUp size={14} />
+              <span>导入文件夹</span>
             </button>
             <button
               type="button"
@@ -494,11 +537,11 @@ export function ExtensionsPage({
               type="button"
               className="btn-outline"
               onClick={() => {
-                triggerJsonDownload(
-                  'my-robot-api.polyext.json',
+                const fileName = triggerExtensionPackDownload(
                   SAMPLE_CUSTOM_EXTENSION_TEMPLATE,
+                  'my-robot-api',
                 );
-                onNotify('已下载自定义外设包示例模板 my-robot-api.polyext.json');
+                onNotify(`已下载自定义外设包示例模板 ${fileName}`);
               }}
             >
               <Download size={14} />
@@ -545,9 +588,20 @@ export function ExtensionsPage({
             <input
               ref={extFileInputRef}
               type="file"
-              accept=".json,.polyext.json"
+              accept=".polyext.zip,.zip,.polyext.json,.json"
               style={{ display: 'none' }}
               onChange={handleImportExtFile}
+            />
+            <input
+              ref={extFolderInputRef}
+              type="file"
+              multiple
+              {...({
+                webkitdirectory: '',
+                directory: '',
+              } as React.InputHTMLAttributes<HTMLInputElement>)}
+              style={{ display: 'none' }}
+              onChange={handleImportExtFolder}
             />
             <input
               ref={boardFileInputRef}

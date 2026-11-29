@@ -93,14 +93,17 @@ export interface ExtensionBlockDef {
 }
 
 /**
- * Script module source mounted into Lua `package.preload` / Python `sys.modules` (or future target loaders).
+ * Runtime-hydrated script module source mounted into Lua `package.preload` / Python `sys.modules` / JS module registry.
+ * On disk (in `pack.polyext.json` inside directories / `.polyext.zip` / `.polyblock.zip`), modules strictly reference
+ * standalone script files via `files: { lua?: "mock/...", python?: "libs/...", ... }` (zero inline code strings),
+ * and `packArchive.ts` hydrates them into in-memory `sources` at load time.
  * Used by BOTH:
  * - `sandboxMock`: fake stub for real-hardware C firmware APIs (browser sandbox ONLY, stripped on target export).
  * - `libs[]`: real pure-script library files like `crc16.lua` + `crc16_table.lua` (runs in sandbox AND bundled on target export).
  */
 export interface ExtensionModuleSource {
   moduleName: string;
-  /** Per-language module source strings keyed by ScriptLanguageId (e.g. `{ lua: '...', python: '...' }`). */
+  /** Hydrated in-memory per-language module source strings keyed by ScriptLanguageId (e.g. `{ lua: '...', python: '...' }`). */
   sources: Partial<Record<ScriptLanguageId, string>>;
   /** Optional display hint distinguishing entry library files from internal helper dependencies inside `libs[]`. */
   role?: 'entry' | 'helper';

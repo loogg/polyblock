@@ -30,5 +30,5 @@
 
 - **物理外置高内聚**：每种目标语言独立置于 `src/plugins/languages/<lang>/` 下，通过单一 `LanguagePlugin` 独占封装 `LanguageDialect`、代码生成后端与可选浏览器运行器及 Worker，由应用入口（`src/main.tsx`）与测试引导由外向内主动注册。
 - **核心零语言耦合与零环依赖**：`src/core/`（非测试）与 `src/workers/` 严禁出现具体语言实现文件或反向 `import src/plugins/`；`src/core/backends/registry.ts` 保持单向无环叶节点（下游 `extensionRegistry` / `runnerManager` 通过 `onAdapterLifecycle` / `onPluginChange` 订阅）。
-- **语言无关模块零硬编码**：`ScriptLanguageId` 开放为纯 `string`；全语言插件平权（至少保留 1 个）。严禁在语言无关模块（`backends/types.ts`、`runners/manager.ts`、`scopeAnalysis.ts`、`highlight.ts`、`scriptLibScanner.ts`、`moduleResolver.ts`、`logParser.ts`、共享调度器等）中硬编码语言枚举、二元语言字段、语言专属命名或传输层硬编码文案（须从 `runner.kind` / `runner.transportLabel` 派生）。
+- **语言无关模块零硬编码**：`ScriptLanguageId` 开放为纯 `string`；全语言插件平权（至少保留 1 个）。严禁在语言无关模块（`backends/types.ts`、`runners/manager.ts`、`scopeAnalysis.ts`、`highlight.ts`、`scriptLibScanner.ts`、`moduleResolver.ts`、`packArchive.ts`、`logParser.ts`、共享调度器等）中硬编码语言枚举、二元语言字段、语言专属命名或传输层硬编码文案（须从 `runner.kind` / `runner.transportLabel` 派生）。
 - **声明式积木展示文案**：面向用户的扩展积木展示统一通过 `parseExtensionBlockMessage` / `formatExtensionBlockLabel` 从 `args0`、`shadows` 与通道池推导可读参数语义，严禁暴露原始 `%1`、空占位框或 `▢` 缺字占位符。

@@ -1,26 +1,35 @@
-# PolyBlock 扩展包与目标板型协议规范（`.polyext.json` / `.polyboard.json`）
+# PolyBlock 扩展包与目标板型协议规范（`.polyext.zip` / `pack.polyext.json` / `.polyboard.json`）
 
-> 归属：`docs/specs/` · 适用架构：统一单轨声明式多语言协议（`version: 1`）  
+> 归属：`docs/specs/` · 适用架构：标准目录 / `.polyext.zip` + 统一单轨声明式多语言协议（`version: 1`）  
 > 配套 JSON Schema：[`schemas/polyext.schema.json`](../../schemas/polyext.schema.json) · [`schemas/polyboard.schema.json`](../../schemas/polyboard.schema.json)  
 > 配套 VS Code 代码片段：[`.vscode/polyext.code-snippets`](../../.vscode/polyext.code-snippets)
 
 ---
 
-## 1. 核心设计原则
+## 1. 核心设计原则与标准包目录
 
-1. **一模块一扩展包**：一个 `.polyext.json` 对应一个带真实外部模块接口（`imports` + `libs[]` 或 `sandboxMock`）的运行时/外设/库模块（如 `rt`、`virtual-board`、`clock-timer`、`crc16`），纯语言原语留在 Layer 0 核心。
-2. **多语言映射（零二元锁死）**：所有语言相关字段（`imports`、`code`、`sources`、`hat.condition`、`hat.branchComment`）统一按目标语言 ID 映射（`Record<ScriptLanguageId, ...>`，如 `lua` / `python` / `js` / 未来扩展语言），占位符修饰器保持语言中立。
+1. **一模块一扩展包 + 零代码内嵌**：
+   - 一个扩展包对应一个带真实外部模块接口（`imports` + `libs[]` 或 `sandboxMock`）的运行时/外设/库模块（如 `rt`、`virtual-board`、`clock-timer`、`crc16-modbus`），纯语言原语留在 Layer 0 核心。
+   - **标准扩展包目录与 `.polyext.zip` 100% 同构**（无论位于 `src/packs/<id>/`、工程 `extensions/<id>/` 还是独立 `.polyext.zip`）：
+     ```text
+     <pack-id>/
+     ├── pack.polyext.json        # 纯声明式清单（严禁出现内嵌 sources 代码字符串）
+     ├── mock/<module>.<ext>      # 可选：独立 sandboxMock 假桩脚本（仅浏览器沙箱）
+     └── libs/<module>.<ext>      # 可选：独立 libs[] 真实现库脚本（沙箱与真机导出共用）
+     ```
+   - 仅当扩展包**既无 `sandboxMock` 也无 `libs[]`**（纯代码模板包）时，支持单文件 `<id>.polyext.json` 导入导出；含外部脚本的包支持通过**标准目录（「导入文件夹」免压缩）**或归档 **`.polyext.zip`** 流转，已存在的包修改单个 `mock/`、`libs/` 脚本或仅改 `pack.polyext.json` 均可直接单文件热覆盖。
+2. **多语言映射（零二元锁死）**：所有语言相关字段（`imports`、`code`、`files`、`hat.condition`、`hat.branchComment`）统一按目标语言 ID 映射（`Record<ScriptLanguageId, ...>`，如 `lua` / `python` / `js` / 未来扩展语言），占位符修饰器保持语言中立。
 3. **单轨 `sections[]`**：无论单组件还是多组件包，所有侧边栏落位、排序、显隐、句柄资源配置、运行时监控声明与积木定义全部统一写在 `sections[]` 内，**零双轨覆盖、零孤儿积木**。
 4. **整包开关 + 按组件细粒度裁剪**：当 `sections.length > 1` 时，自动支持整包 ID（如 `"rt"`）与组件 ID（如 `"rt.timers"`）切换。
 5. **纯 3 层作用域优先级 + 交付属性解耦（全包彻底平权，零 `builtin` 特权）**：
    - **唯一查找优先级链路（只看作用域，从近到远）**：
      1. **当前句柄脚本**（`handle.scripts`，如 `timers.<ext>`）
-     2. **项目私有/锁定包**（独立存于工程目录 `extensions/*.polyext.json`，可使用任意包 ID 含 `rt` / `virtual-board` 仅在本项目内覆盖全局包）
+     2. **项目私有/锁定包**（独立存于工程目录 `extensions/<id>/`，可使用任意包 ID 含 `rt` / `virtual-board` 仅在本项目内覆盖全局包）
      3. **全局扩展包**（出厂种子包与用户导入全局包完全平权，一视同仁）
    - **同层级冲突阻断**：同一层级内若有 2 个已启用包声明同一 `moduleName`，触发静态 **Error**，直接阻断运行与 `.zip` 导出；单包内也禁止将同一 `moduleName` 同时写入 `libs[]` 和 `sandboxMock`。
    - **交付属性解耦**：
-     - `libs[]`：真实纯脚本库源码列表（支持入口库 + 辅助依赖表，如 `crc16` + `crc16_table`），**沙箱运行与真机 `.zip` 导出共用**；
-     - `sandboxMock`：模拟真机固件接口的假桩（如 `board` / `i2c`），**仅在浏览器沙箱运行，真机 `.zip` 打包导出时严格剥离**（若项目级 `sandboxMock` 覆盖了全局级 `libs[]`，导出真机时同样不会把旧全局库打入包中）。
+     - `libs[]`：真实纯脚本库模块列表（通过 `files` 引用包内 `libs/` 目录下的独立源码文件，支持入口库 + 辅助依赖表），**沙箱运行与真机 `.zip` 导出共用**；
+     - `sandboxMock`：模拟真机固件接口的假桩（通过 `files` 引用包内 `mock/` 目录下的独立源码文件），**仅在浏览器沙箱运行，真机 `.zip` 打包导出时严格剥离**（若项目级 `sandboxMock` 覆盖了全局级 `libs[]`，导出真机时同样不会把旧全局库打入包中）。
 6. **按积木驱动模拟面板**：`pack.simWidgets` 作为控件资产表，由积木上的 `simWidgetKeys[]` 自动聚合按需展示，并按 `<packId>::<key>` 自动命名空间隔离（加 `global:` 前缀可显式跨包共享）。
 
 ---
@@ -42,8 +51,8 @@
 | `imports` | 否 | - | 包级默认顶部导入 `Record<ScriptLanguageId, string[]>`，普通/表达式积木自动继承并按内容全局去重 |
 | `sections` | **是** | - | 至少 1 个组件（见第 3 节） |
 | `simWidgets` | 否 | - | 包内共享模拟控件资产表（见第 5 节，需配合 `sandboxMock` 或非空 `libs[]`） |
-| `sandboxMock` | 否 | - | `{ moduleName, role?, sources: Record<ScriptLanguageId, string> }`，仅浏览器沙箱模拟用（真机导出剥离；不可与同包 `libs[]` 重名） |
-| `libs` | 否 | - | `Array<{ moduleName, role?: "entry"\|"helper", sources: Record<ScriptLanguageId, string> }>`，纯脚本库真实现（沙箱与真机 `.zip` 共用；支持在 IDE「导入脚本库」或「附加库源码」自动生成） |
+| `sandboxMock` | 否 | - | `{ moduleName, role?, files: Record<ScriptLanguageId, string> }`，指向 `mock/<module>.<ext>` 独立脚本，仅浏览器沙箱模拟用（真机导出剥离；严禁在 JSON 内嵌 `sources`；不可与同包 `libs[]` 重名） |
+| `libs` | 否 | - | `Array<{ moduleName, role?: "entry"\|"helper", files: Record<ScriptLanguageId, string> }>`，指向 `libs/<module>.<ext>` 独立真实现库脚本（沙箱与真机 `.zip` 共用；支持在 IDE「导入脚本库」或「附加库源码」自动构建并导出 `.polyext.zip`） |
 
 ---
 
@@ -117,7 +126,23 @@
 
 ---
 
-## 6. 完整可导入示例（多语言纯脚本算法库 `crc16-modbus`）
+## 6. 完整标准包示例（多语言纯脚本算法库 `crc16-modbus`）
+
+目录结构（本地开发可直接点「导入文件夹」免压缩导入，分享归档可压缩为 `crc16-modbus.polyext.zip`）：
+
+```text
+crc16-modbus/
+├── pack.polyext.json
+└── libs/
+    ├── crc16.lua
+    ├── crc16.py
+    ├── crc16.js
+    ├── crc16_table.lua
+    ├── crc16_table.py
+    └── crc16_table.js
+```
+
+### `pack.polyext.json`（纯声明式清单，零内嵌代码）
 
 ```json
 {
@@ -161,31 +186,73 @@
     {
       "moduleName": "crc16",
       "role": "entry",
-      "sources": {
-        "lua": "local tbl = require(\"crc16_table\")\nlocal M = {}\nfunction M.calc(s)\n  local crc = 0xFFFF\n  for i = 1, #s do\n    crc = ((crc >> 8) ~ tbl[((crc ~ string.byte(s, i)) & 0xFF) + 1]) & 0xFFFF\n  end\n  return crc\nend\nreturn M\n",
-        "python": "import crc16_table\n\ndef calc(s):\n    crc = 0xFFFF\n    for ch in str(s).encode('utf-8'):\n        crc = ((crc >> 8) ^ crc16_table.TABLE[(crc ^ ch) & 0xFF]) & 0xFFFF\n    return crc\n",
-        "js": "const tbl = require(\"crc16_table\");\nexports.calc = function calc(s) {\n  let crc = 0xffff;\n  const str = String(s);\n  for (let i = 0; i < str.length; i++) {\n    crc = ((crc >>> 8) ^ tbl[(crc ^ str.charCodeAt(i)) & 0xff]) & 0xffff;\n  }\n  return crc;\n};\n"
+      "files": {
+        "lua": "libs/crc16.lua",
+        "python": "libs/crc16.py",
+        "js": "libs/crc16.js"
       }
     },
     {
       "moduleName": "crc16_table",
       "role": "helper",
-      "sources": {
-        "lua": "return { 0x0000, 0xC0C1 }\n",
-        "python": "TABLE = [0x0000, 0xC0C1]\n",
-        "js": "module.exports = [0x0000, 0xc0c1];\n"
+      "files": {
+        "lua": "libs/crc16_table.lua",
+        "python": "libs/crc16_table.py",
+        "js": "libs/crc16_table.js"
       }
     }
   ]
 }
 ```
 
-## 7. 原生脚本库导入与双类打包导出
+### 独立脚本文件示例（`libs/crc16.lua` / `libs/crc16.py` / `libs/crc16.js`）
 
-1. **导入原生脚本库**：在「项目配置 → 能力与外设」或左侧「扩展」页点击**「导入脚本库」**，可多选入口库与辅助依赖文件（`.lua` / `.py` / `.js` 等全部已注册语言），自动扫描公开函数并一键生成标准 `.polyext.json`（含 `libs[]`）；已有扩展包亦可通过「附加库源码」直接挂载。
+```lua
+-- libs/crc16.lua
+local tbl = require("crc16_table")
+local M = {}
+function M.calc(s)
+  local crc = 0xFFFF
+  for i = 1, #s do
+    crc = ((crc >> 8) ~ tbl[((crc ~ string.byte(s, i)) & 0xFF) + 1]) & 0xFFFF
+  end
+  return crc
+end
+return M
+```
+
+```python
+# libs/crc16.py
+import crc16_table
+
+def calc(s):
+    crc = 0xFFFF
+    for ch in str(s).encode("utf-8"):
+        crc = ((crc >> 8) ^ crc16_table.TABLE[(crc ^ ch) & 0xFF]) & 0xFFFF
+    return crc
+```
+
+```js
+// libs/crc16.js
+const tbl = require("crc16_table");
+exports.calc = function calc(s) {
+  let crc = 0xffff;
+  const str = String(s);
+  for (let i = 0; i < str.length; i++) {
+    crc = ((crc >>> 8) ^ tbl[(crc ^ str.charCodeAt(i)) & 0xff]) & 0xffff;
+  }
+  return crc;
+};
+```
+
+## 7. 原生脚本库导入、单文件热更新与双类打包导出
+
+1. **导入原生脚本库与单文件热更新**：
+   - 在「项目配置 → 能力与外设」或左侧「扩展」页点击**「导入脚本库」**，可多选入口库与辅助依赖文件（`.lua` / `.py` / `.js` 等全部已注册语言），自动扫描公开函数并一键生成扩展包（导出时自动打包为含 `pack.polyext.json` + `libs/` 的 `.polyext.zip`）；
+   - **日常调试免打包热覆盖**：修改单个 `mock/` 或 `libs/` 脚本后，直接点扩展包卡片的**回形针按钮**选中该脚本文件即可按 `moduleName` 自动热覆盖 `sandboxMock` 或 `libs[]`；仅修改已有包的 `pack.polyext.json` 也可直接选该 JSON 同 ID 热更新（自动复用已有脚本源码）；修改多个文件或新建包目录可直接点**「导入文件夹」**免压 `.zip` 导入。
 2. **双类打包导出**：详见 [`docs/guidelines/project-and-packaging.md`](../guidelines/project-and-packaging.md)。
 
 ## 8. VS Code 快捷代码片段
 
-在 VS Code 中打开任意 `.polyext.json` 或 `.polyboard.json`，键入以下前缀回车即可生成骨架：
+在 VS Code 中打开任意 `pack.polyext.json`、`.polyext.json` 或 `.polyboard.json`，键入以下前缀回车即可生成骨架：
 `poly-pack` · `poly-section` · `poly-block-stmt` · `poly-block-val` · `poly-block-hat` · `poly-pool` · `poly-widget` · `poly-lib` · `poly-board`

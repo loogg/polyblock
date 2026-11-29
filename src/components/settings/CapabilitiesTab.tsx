@@ -1,4 +1,4 @@
-import { Download, FileCode2, Upload } from 'lucide-react';
+import { Download, FileCode2, FolderUp, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import {
   formatSupportedExtensionsLabel,
@@ -8,13 +8,21 @@ import {
   CORE_TOOLBOX_ORDERS,
   DEFAULT_EXTENSION_TOOLBOX_ORDER,
 } from '../../core/blocks/catalog';
+import {
+  parseImportedExtensionPackFile,
+  parseImportedExtensionPackFiles,
+} from '../../core/export/packArchive';
 import { SAMPLE_CUSTOM_EXTENSION_TEMPLATE } from '../../core/extensions/defaultPacks';
+import { extensionRegistry } from '../../core/extensions/registry';
 import {
   scanScriptLibraryFile,
   type UploadedScriptLibFile,
 } from '../../core/extensions/scriptLibScanner';
 import type { PolyExtensionPack } from '../../core/extensions/types';
-import { triggerJsonDownload } from '../../hooks/fileDownload';
+import {
+  readDirectoryFileList,
+  triggerExtensionPackDownload,
+} from '../../hooks/fileDownload';
 import type { ProjectModel } from '../../types/project';
 import { ExtensionPackRow } from './ExtensionPackRow';
 
@@ -54,6 +62,7 @@ export function CapabilitiesTab({
   onNotify,
 }: CapabilitiesTabProps) {
   const localExtFileRef = useRef<HTMLInputElement | null>(null);
+  const localExtFolderRef = useRef<HTMLInputElement | null>(null);
   const attachLibsInputRef = useRef<HTMLInputElement | null>(null);
   const [attachTargetPackId, setAttachTargetPackId] = useState<string | null>(
     null,
@@ -66,31 +75,42 @@ export function CapabilitiesTab({
   const supportedExtAccept = getSupportedScriptAcceptAttr();
   const supportedExtLabel = formatSupportedExtensionsLabel();
 
-  const downloadPackJson = (
-    fileName: string,
-    data: unknown,
-    toastText: string,
+  const handleLocalExtFileImport = async (
+    e: React.ChangeEvent<HTMLInputElement>,
   ) => {
-    triggerJsonDownload(fileName, data);
-    onNotify(toastText);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const pack = await parseImportedExtensionPackFile(bytes, {
+        findExistingPack: (id) =>
+          localPacks.find((p) => p.id === id) ?? extensionRegistry.get(id),
+      });
+      onImportLocalExtensionJson(project.id, pack);
+    } catch (err) {
+      onNotify(
+        `导入项目扩展包失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   };
 
-  const handleLocalExtFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as unknown;
-        onImportLocalExtensionJson(project.id, parsed);
-      } catch (err) {
-        onNotify(
-          `导入项目扩展包失败：${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    };
-    reader.readAsText(file, 'utf-8');
-    e.target.value = '';
+  const handleLocalExtFolderImport = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const { entries } = await readDirectoryFileList(files);
+      const pack = parseImportedExtensionPackFiles(entries);
+      onImportLocalExtensionJson(project.id, pack);
+    } catch (err) {
+      onNotify(
+        `导入项目扩展包文件夹失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleAttachLibsInput = async (
@@ -159,24 +179,43 @@ export function CapabilitiesTab({
               className="btn-outline"
               style={{ fontSize: 11.5, padding: '4px 9px', flexShrink: 0 }}
               disabled={editingLocked}
-              title={editingLocked ? '请先停止当前运行再导入扩展包' : undefined}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再导入扩展包'
+                  : '导入 .polyext.zip、纯模板 .polyext.json，或同 ID 单独修改后的 pack.polyext.json'
+              }
               onClick={() => localExtFileRef.current?.click()}
             >
               <Upload size={11} />
-              <span>导入 .polyext.json</span>
+              <span>导入扩展包 (.zip/.json)</span>
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              style={{ fontSize: 11.5, padding: '4px 9px', flexShrink: 0 }}
+              disabled={editingLocked}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再导入扩展包目录'
+                  : '直接选择本地扩展包文件夹（免压缩 .zip，同 ID 自动热覆盖）'
+              }
+              onClick={() => localExtFolderRef.current?.click()}
+            >
+              <FolderUp size={11} />
+              <span>导入文件夹</span>
             </button>
             <button
               type="button"
               className="btn-ghost"
               style={{ fontSize: 11.5, padding: '4px 7px', flexShrink: 0 }}
-              title="下载自定义扩展包示例模板"
-              onClick={() =>
-                downloadPackJson(
-                  'my-robot-api.polyext.json',
+              title="下载自定义扩展包示例模板 (.polyext.zip)"
+              onClick={() => {
+                const fileName = triggerExtensionPackDownload(
                   SAMPLE_CUSTOM_EXTENSION_TEMPLATE,
-                  '已下载自定义扩展包模板 my-robot-api.polyext.json',
-                )
-              }
+                  'my-robot-api',
+                );
+                onNotify(`已下载自定义扩展包模板 ${fileName}`);
+              }}
             >
               <Download size={11} />
               <span>模板</span>
@@ -184,9 +223,20 @@ export function CapabilitiesTab({
             <input
               ref={localExtFileRef}
               type="file"
-              accept=".json,.polyext.json"
+              accept=".polyext.zip,.zip,.polyext.json,.json"
               style={{ display: 'none' }}
               onChange={handleLocalExtFileImport}
+            />
+            <input
+              ref={localExtFolderRef}
+              type="file"
+              multiple
+              {...({
+                webkitdirectory: '',
+                directory: '',
+              } as React.InputHTMLAttributes<HTMLInputElement>)}
+              style={{ display: 'none' }}
+              onChange={handleLocalExtFolderImport}
             />
             <input
               ref={attachLibsInputRef}
@@ -199,8 +249,7 @@ export function CapabilitiesTab({
           </div>
         </div>
         <p className="settings-hint">
-          支持直接导入 <code>{supportedExtLabel}</code> 脚本库自动扫描生成积木，或导入{' '}
-          <code>.polyext.json</code>。仅保存在本项目作用域内，按「句柄 &gt; 项目 &gt; 全局」优先覆盖同名全局包（导出 <code>.polyblock.zip</code> 时随工程独立打包）。
+          支持直接导入 <code>{supportedExtLabel}</code> 脚本库自动扫描生成积木，或导入扩展包（<code>.polyext.zip</code> / 文件夹 / 同 ID 单文件热覆盖）。仅保存在本项目作用域内，按「句柄 &gt; 项目 &gt; 全局」优先覆盖同名全局包（导出 <code>.polyblock.zip</code> 时随工程独立打包）。
         </p>
         {localPacks.length === 0 ? (
           <div
@@ -212,7 +261,7 @@ export function CapabilitiesTab({
               color: 'var(--text-muted)',
             }}
           >
-            当前项目暂无私有/锁定扩展包。点击上方「导入脚本库」或「导入 .polyext.json」即可仅在本项目作用域挂载，不会污染左侧全局「扩展」页。
+            当前项目暂无私有/锁定扩展包。点击上方「导入脚本库」、「导入文件夹」或「导入扩展包」即可仅在本项目作用域挂载，不会污染左侧全局「扩展」页。
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -233,13 +282,10 @@ export function CapabilitiesTab({
                   attachLibsInputRef.current?.click();
                 }}
                 onPromoteToGlobal={() => onPromoteLocalExtensionToGlobal(pack)}
-                onExportPack={() =>
-                  downloadPackJson(
-                    `${pack.id}.polyext.json`,
-                    pack,
-                    `已导出项目扩展包 ${pack.id}.polyext.json`,
-                  )
-                }
+                onExportPack={() => {
+                  const fileName = triggerExtensionPackDownload(pack);
+                  onNotify(`已导出项目扩展包 ${fileName}`);
+                }}
                 onRemoveLocal={() => onRemoveLocalExtension(project.id, pack.id)}
               />
             ))}

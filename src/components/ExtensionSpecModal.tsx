@@ -39,7 +39,7 @@ export function ExtensionSpecModal({ onClose }: ExtensionSpecModalProps) {
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BookOpen size={16} style={{ color: 'var(--accent)' }} />
-            <span className="modal-title">.polyext.json 扩展包协议与全字段速查</span>
+            <span className="modal-title">扩展包协议与全字段速查（.polyext.zip / pack.polyext.json）</span>
           </div>
           <button
             type="button"
@@ -95,7 +95,7 @@ export function ExtensionSpecModal({ onClose }: ExtensionSpecModalProps) {
           {tab === 'pack' && (
             <div className="spec-section">
               <p className="spec-lead">
-                采用<strong>一模块一扩展包、单轨 <code>sections[]</code></strong>架构：纯真机导出包只需填基础必填项，模拟控件与沙箱模块均按需选填。
+                采用<strong>标准扩展包目录 / <code>.polyext.zip</code> + 单轨 <code>sections[]</code></strong>架构：<code>pack.polyext.json</code> 保持纯声明配置、<strong>严禁内嵌代码字符串</strong>；<code>sandboxMock</code> 与 <code>libs[]</code> 通过 <code>files</code> 引用独立 <code>mock/</code>、<code>libs/</code> 真实脚本文件（无脚本的纯模板包可直接单文件 <code>.polyext.json</code> 流转）。
               </p>
               <table className="spec-table">
                 <thead>
@@ -137,14 +137,14 @@ export function ExtensionSpecModal({ onClose }: ExtensionSpecModalProps) {
                     <td><code>sandboxMock</code></td>
                     <td>可选</td>
                     <td>
-                      <strong>仅浏览器沙箱假桩</strong>（模拟真机 C 固件 API，如 <code>board</code> / <code>i2c</code>），<strong>真机 .zip 打包导出时严格剥离</strong>。单包内 <code>moduleName</code> 不可与 <code>libs[]</code> 同名。
+                      <strong>仅浏览器沙箱假桩</strong>（通过 <code>files</code> 引用包内 <code>mock/&lt;mod&gt;.&lt;ext&gt;</code> 真实脚本，模拟真机 C 固件 API），<strong>真机 .zip 打包导出时严格剥离</strong>。单包内 <code>moduleName</code> 不可与 <code>libs[]</code> 同名。
                     </td>
                   </tr>
                   <tr>
                     <td><code>libs</code></td>
                     <td>可选</td>
                     <td>
-                      <strong>真实纯脚本库源码数组</strong>（支持入口库与辅助依赖同包打包，可选 <code>role: "entry" | "helper"</code>）：既在浏览器沙箱直接运行真实现，也在打包导出真机 <code>.zip</code> 时随行输出。建议直接用「导入脚本库 ({supportedExtLabel})」或卡片回形针按钮自动写入，无需手写 JSON 转义。
+                      <strong>真实纯脚本库模块数组</strong>（通过 <code>files</code> 引用包内 <code>libs/&lt;mod&gt;.&lt;ext&gt;</code> 独立脚本文件，可选 <code>role: "entry" | "helper"</code>）：既在浏览器沙箱直接运行真实现，也在导出真机 <code>.zip</code> 时随行输出。本地目录可直接点「导入文件夹」免压缩导入，修改单个 <code>mock/</code> 或 <code>libs/</code> 脚本（{supportedExtLabel}）直接点卡片回形针即可单文件热覆盖。
                     </td>
                   </tr>
                   <tr>
@@ -398,8 +398,8 @@ export function ExtensionSpecModal({ onClose }: ExtensionSpecModalProps) {
               <h4 className="spec-subhead">在 VS Code 中快速编写扩展包</h4>
               <div className="spec-tip-box">
                 <div>
-                  1. 在 <code>.polyext.json</code> 顶部添加{' '}
-                  <code>"$schema": "./schemas/polyext.schema.json"</code>，即可获得全字段中文悬浮提示、枚举下拉补全与实时校验。
+                  1. 新建标准扩展包目录（<code>pack.polyext.json</code> + 可选 <code>mock/</code>、<code>libs/</code> 真实脚本文件），在 <code>pack.polyext.json</code> 顶部添加{' '}
+                  <code>"$schema": "../../schemas/polyext.schema.json"</code>（按相对路径调整），即可获得全字段中文悬浮提示、枚举下拉补全与实时校验；本地调试直接点「导入文件夹」免压缩导入，改单个脚本点卡片回形针单文件热覆盖；需要发给同事归档时再导出 <code>.polyext.zip</code>（零脚本纯模板包可单文件 <code>.polyext.json</code>）。
                 </div>
                 <div style={{ marginTop: 6 }}>
                   2. 仓库已内置 <code>.vscode/polyext.code-snippets</code>，在 JSON 文件内直接输入以下前缀回车即可一键生成骨架：

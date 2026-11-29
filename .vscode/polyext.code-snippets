@@ -141,13 +141,15 @@
   "PolyBlock: Add Real Script Library Module": {
     "scope": "json,jsonc",
     "prefix": "poly-lib",
-    "description": "在 pack.libs[] 中插入一个真实脚本库源码模块（沙箱与真机 .zip 共用）",
+    "description": "在 pack.libs[] 中插入一个真实脚本库独立文件引用（沙箱与真机 .zip 共用）",
     "body": [
       "{",
       "  \"moduleName\": \"${1:crc16}\",",
       "  \"role\": \"${2|entry,helper|}\",",
-      "  \"sources\": {",
-      "    \"lua\": \"${3:local M = {}\\nreturn M\\n}\"",
+      "  \"files\": {",
+      "    \"lua\": \"libs/${1:crc16}.lua\",",
+      "    \"python\": \"libs/${1:crc16}.py\",",
+      "    \"js\": \"libs/${1:crc16}.js\"",
       "  }",
       "}$0"
     ]
@@ -164,7 +166,7 @@
       "  \"id\": \"${1:my-board}\",",
       "  \"name\": \"${2:自定义目标板型}\",",
       "  \"description\": \"${3:目标硬件运行环境与默认能力清单}\",",
-      "  \"defaultLanguage\": \"${4|lua,python|}\",",
+      "  \"defaultLanguage\": \"${4|lua,python,js|}\",",
       "  \"maxHandles\": ${5:8},",
       "  \"defaultChannelCounts\": {",
       "    \"rt.timers\": ${6:8}",

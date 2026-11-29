@@ -268,3 +268,75 @@ export function mergeAttachedLibFiles(
   }
   return Array.from(map.values());
 }
+
+export interface MergedPackScriptsResult {
+  nextPack: PolyExtensionPack;
+  updatedMockModules: string[];
+  updatedLibModules: string[];
+}
+
+/**
+ * Smart single-file / multi-file hot-update for an existing extension pack:
+ * - Files whose `moduleName` matches `pack.sandboxMock.moduleName` hot-update `sandboxMock.sources[lang]` in place.
+ * - All other files merge/update into `pack.libs[]` via `mergeAttachedLibFiles`.
+ */
+export function mergeAttachedScriptFilesToPack(
+  pack: PolyExtensionPack,
+  files: Array<{
+    moduleName: string;
+    language: ScriptLanguageId;
+    source: string;
+    role?: 'entry' | 'helper';
+  }>,
+): MergedPackScriptsResult {
+  const mockModName = pack.sandboxMock?.moduleName.trim();
+  const mockUpdates: typeof files = [];
+  const libUpdates: typeof files = [];
+
+  for (const f of files) {
+    const cleanName = f.moduleName.trim();
+    if (!cleanName) continue;
+    if (mockModName && cleanName === mockModName) {
+      mockUpdates.push(f);
+    } else {
+      libUpdates.push(f);
+    }
+  }
+
+  let nextSandboxMock = pack.sandboxMock;
+  const updatedMockModules: string[] = [];
+  if (mockUpdates.length > 0 && pack.sandboxMock) {
+    const nextSources = { ...(pack.sandboxMock.sources ?? {}) };
+    for (const f of mockUpdates) {
+      nextSources[f.language] = f.source;
+      if (!updatedMockModules.includes(f.moduleName)) {
+        updatedMockModules.push(f.moduleName);
+      }
+    }
+    nextSandboxMock = {
+      ...pack.sandboxMock,
+      sources: nextSources,
+    };
+  }
+
+  let nextLibs = pack.libs;
+  const updatedLibModules: string[] = [];
+  if (libUpdates.length > 0) {
+    nextLibs = mergeAttachedLibFiles(pack.libs, libUpdates);
+    for (const f of libUpdates) {
+      if (!updatedLibModules.includes(f.moduleName)) {
+        updatedLibModules.push(f.moduleName);
+      }
+    }
+  }
+
+  return {
+    nextPack: {
+      ...pack,
+      ...(nextSandboxMock ? { sandboxMock: nextSandboxMock } : {}),
+      ...(nextLibs && nextLibs.length > 0 ? { libs: nextLibs } : {}),
+    },
+    updatedMockModules,
+    updatedLibModules,
+  };
+}

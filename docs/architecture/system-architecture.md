@@ -12,7 +12,7 @@
 | [`docs/guidelines/`](../guidelines/) | 4 份领域开发规范（工程包化 / 并发作用域 / 积木代码生成 / UI 交付） | 修改对应领域前逐条对照 |
 | [`docs/architecture/system-architecture.md`](./system-architecture.md) | 当前生效的分层架构、工程拓扑与部署约束 | 了解全局模块边界与数据流 |
 | [`docs/languages/`](../languages/README.md) | 跨语言作用域契约、三语言对比矩阵及 Lua/Python/JS 单语言规范 | 排查或扩展具体语言作用域与插件 |
-| [`docs/specs/extension-pack-spec.md`](../specs/extension-pack-spec.md) | `.polyext.json` / `.polyboard.json` 声明式协议规范 | 开发外设包、模拟控件、通道池或目标板型 |
+| [`docs/specs/extension-pack-spec.md`](../specs/extension-pack-spec.md) | 标准扩展包目录 / `.polyext.zip`（`pack.polyext.json` + `mock/` + `libs/`）与 `.polyboard.json` 声明式协议 | 开发外设包、模拟控件、通道池或目标板型 |
 | [`docs/architecture/roadmap.md`](./roadmap.md) | 非阻塞的未来架构演进与拆瘦计划（**独立于红线**） | 规划下一阶段架构迭代 |
 | [`docs/qa/gui-regression-checklist.md`](../qa/gui-regression-checklist.md) | 发版前真实浏览器 GUI 与排版回归验收清单 | UI / 画布 / 弹窗 / 演示工程改动后的验收 |
 
@@ -42,10 +42,11 @@
                                         v
 +------------------------------------------------------------------------------+
 |       Layer 1~3 · 声明式板型与单轨扩展体系 (src/{packs,boards,demos,templates})|
-|  - 全成品 JSON 默认种子 + manifest.json 顺序清单（零 builtin 字段与特权判定）  |
+|  - 全成品标准目录默认种子 + manifest.json 顺序清单（零 builtin 字段与特权判定）  |
 |  - TargetProfile (.polyboard.json): 目标语言 / 最大句柄数 / 默认能力裁剪       |
-|  - PolyExtensionPack (.polyext.json): 单轨 sections[] + 多语言 code/sources   |
-|    · 全局包与板型 100% 平权（含 rt.polyext.json 可同权升级/移除/恢复默认）     |
+|  - PolyExtensionPack (.polyext.zip / pack.polyext.json + mock/ + libs/):      |
+|    · 磁盘清单零内嵌代码字符串，脚本独立存放于 mock/ 与 libs/ 目录并按需水合      |
+|    · 全局包与板型 100% 平权（含 src/packs/rt/ 可同权升级/移除/恢复默认）        |
 |    · 3 层纯作用域解析: 句柄脚本 > 项目锁定包 > 全局扩展包 (libs vs sandboxMock)|
 |    · 声明式能力: hat (singleton/dispatch) / handleConfigs / runtimeMonitor   |
 |                 / simWidgets (packId::key 命名空间隔离 + emitEvent)           |
@@ -73,10 +74,11 @@
 ## 2. 工程模型、作用域与协程并发
 
 ### 2.1 三层工程拓扑与同构工程目录（`Project → RuntimeHandle → ProjectScript`）
-- **Project（项目）与零嵌套协议**：`project.polyblock.json` 仅绑定目标语言（`language`）、目标板型引用（`targetProfileId`）、统一能力引用列表（`enabledCapabilities`）与句柄/脚本数据，**严禁内嵌扩展包或板型正文**。仓库 Demo（`src/demos/<demoId>/`）与便携工程归档（`.polyblock.zip`）100% 同构，均为 `project.polyblock.json` + 独立 `extensions/<id>.polyext.json` + 独立 `boards/<id>.polyboard.json`。
-- **双类导出与严格版本锁定**：
-  - **PolyBlock 工程归档**（源文件，可重新编辑）：支持「纯工程文件 `.polyblock.json`（仅引用 ID）」与「完整工程包 `.polyblock.zip`（打包全部实际用到的扩展包与匹配板型，零默认包特判）」。导入 `.polyblock.zip` 时将随包扩展与板型严格锁定于该项目本地作用域，不污染全局库。
+- **Project（项目）与零嵌套/零代码内嵌协议**：`project.polyblock.json` 仅绑定目标语言（`language`）、目标板型引用（`targetProfileId`）、统一能力引用列表（`enabledCapabilities`）与句柄/脚本数据，**严禁内嵌扩展包或板型正文**；扩展包 `pack.polyext.json` 仅存纯声明式配置并通过 `files` 引用独立 `mock/` 与 `libs/` 脚本，**严禁在 JSON 中内嵌代码字符串**。仓库 Demo（`src/demos/<demoId>/`）与便携工程归档（`.polyblock.zip`）100% 同构，均为 `project.polyblock.json` + 独立 `extensions/<id>/{pack.polyext.json, mock/, libs/}` + 独立 `boards/<id>.polyboard.json`。
+- **双类导出、文件夹直导与严格版本锁定**：
+  - **PolyBlock 工程与扩展包归档**（源文件，可重新编辑）：工程支持「纯配置 `.polyblock.json`」、「完整归档 `.polyblock.zip`」与浏览器直选**「导入文件夹」**（均按策略 1 将随包扩展与板型严格锁定于项目本地作用域，不污染全局库）；扩展包支持标准目录（文件夹直导 / `.polyext.zip`）、纯模板 `.polyext.json` 以及**单文件热覆盖**（单 `mock/`、`libs/` 脚本或同 ID `pack.polyext.json`）。
   - **真机部署代码包**（编译产物，给设备运行）：仅导出当前项目选定目标语言的纯净脚本 + 真实 `libs/`（单脚本 / 当前句柄 / 全部句柄），严格剥离 `sandboxMock`。
+- **大容量本地持久化（纯 `IndexedDB`）**：多工程工作区、全局扩展包与全局板型规格差分统一基于 [`indexedDbStore.ts`](../../src/core/storage/indexedDbStore.ts) 持久化，应用入口 [`src/main.tsx`](../../src/main.tsx) 在渲染前并行水合三者，避免首帧闪烁并突破浏览器 5 MB 配额限制。
 - **RuntimeHandle（隔离运行句柄）**：1:1 映射真机独立 VM（如 `lua_State*`）。持有独立 `capabilityConfigs`（按 `configKey` 隔离通道池数量与别名）、唯一主入口标记（`entryScriptId`）、以及 `sharedVariables` / `sharedFunctions` 清单。
 - **只读 `shared.<ext>` 模块**：只要句柄存在任一跨文件共享变量或公共函数，即自动生成只读 `shared.<ext>` 并在调用方顶部自动引入；伴随普通脚本不自动导入，须显式拖入「加载脚本」（`require` / `import`）。
 

@@ -6,6 +6,7 @@ import {
   type AssetManifest,
 } from '../assets/manifestLoader';
 import { backendRegistry } from '../backends/registry';
+import { idbDelete, idbGet, idbSet } from '../storage/indexedDbStore';
 
 export const STORAGE_GLOBAL_PROFILES_KEY = 'polyblock.profiles.global.v2';
 
@@ -108,28 +109,32 @@ class TargetProfileRegistry {
     for (const p of DEFAULT_TARGET_PROFILES) {
       this.profiles.set(p.id, p);
     }
+  }
+
+  /** Pre-boot async hydration of global board profile diffs from IndexedDB. */
+  async hydrateFromIndexedDb(): Promise<void> {
+    this.ensureInitialized();
     try {
-      const raw = localStorage.getItem(STORAGE_GLOBAL_PROFILES_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PersistedProfilesPatch;
-        if (parsed && typeof parsed === 'object') {
-          if (Array.isArray(parsed.removedIds)) {
-            for (const rid of parsed.removedIds) {
-              if (typeof rid === 'string' && DEFAULT_PROFILE_JSON_BY_ID.has(rid)) {
-                this.removedDefaultIds.add(rid);
-                this.profiles.delete(rid);
-              }
+      const parsed = await idbGet<PersistedProfilesPatch>(
+        STORAGE_GLOBAL_PROFILES_KEY,
+      );
+      if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.removedIds)) {
+          for (const rid of parsed.removedIds) {
+            if (typeof rid === 'string' && DEFAULT_PROFILE_JSON_BY_ID.has(rid)) {
+              this.removedDefaultIds.add(rid);
+              this.profiles.delete(rid);
             }
           }
-          if (Array.isArray(parsed.profiles)) {
-            for (const item of parsed.profiles) {
-              try {
-                const valid = validateTargetProfile(item);
-                this.removedDefaultIds.delete(valid.id);
-                this.profiles.set(valid.id, valid);
-              } catch {
-                // ignore corrupted item
-              }
+        }
+        if (Array.isArray(parsed.profiles)) {
+          for (const item of parsed.profiles) {
+            try {
+              const valid = validateTargetProfile(item);
+              this.removedDefaultIds.delete(valid.id);
+              this.profiles.set(valid.id, valid);
+            } catch {
+              // ignore corrupted item
             }
           }
         }
@@ -139,7 +144,10 @@ class TargetProfileRegistry {
     }
     if (this.profiles.size === 0 && DEFAULT_TARGET_PROFILES.length > 0) {
       this.removedDefaultIds.delete(DEFAULT_TARGET_PROFILES[0].id);
-      this.profiles.set(DEFAULT_TARGET_PROFILES[0].id, DEFAULT_TARGET_PROFILES[0]);
+      this.profiles.set(
+        DEFAULT_TARGET_PROFILES[0].id,
+        DEFAULT_TARGET_PROFILES[0],
+      );
     }
   }
 
@@ -198,11 +206,7 @@ class TargetProfileRegistry {
     for (const p of DEFAULT_TARGET_PROFILES) {
       this.profiles.set(p.id, p);
     }
-    try {
-      localStorage.removeItem(STORAGE_GLOBAL_PROFILES_KEY);
-    } catch {
-      // ignore storage errors
-    }
+    void idbDelete(STORAGE_GLOBAL_PROFILES_KEY);
   }
 
   /** Returns true if any board profile differs from the default catalog (added, modified, or removed). */
@@ -218,22 +222,18 @@ class TargetProfileRegistry {
   }
 
   private persistPatch(): void {
-    try {
-      const changedProfiles = Array.from(this.profiles.values()).filter(
-        (p) => DEFAULT_PROFILE_JSON_BY_ID.get(p.id) !== JSON.stringify(p),
-      );
-      const removedIds = Array.from(this.removedDefaultIds);
-      if (changedProfiles.length === 0 && removedIds.length === 0) {
-        localStorage.removeItem(STORAGE_GLOBAL_PROFILES_KEY);
-      } else {
-        localStorage.setItem(
-          STORAGE_GLOBAL_PROFILES_KEY,
-          JSON.stringify({ profiles: changedProfiles, removedIds }),
-        );
-      }
-    } catch {
-      // ignore quota errors
+    const changedProfiles = Array.from(this.profiles.values()).filter(
+      (p) => DEFAULT_PROFILE_JSON_BY_ID.get(p.id) !== JSON.stringify(p),
+    );
+    const removedIds = Array.from(this.removedDefaultIds);
+    if (changedProfiles.length === 0 && removedIds.length === 0) {
+      void idbDelete(STORAGE_GLOBAL_PROFILES_KEY);
+      return;
     }
+    void idbSet<PersistedProfilesPatch>(STORAGE_GLOBAL_PROFILES_KEY, {
+      profiles: changedProfiles,
+      removedIds,
+    });
   }
 }
 

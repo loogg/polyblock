@@ -62,11 +62,21 @@ import {
   resolveWidgetEventArgs,
 } from '../extensions/simState';
 import {
+  buildExtensionPackExportArtifact,
+  buildPurePackManifestJson,
+  hydratePackFromManifestAndFiles,
+  packHasExternalScripts,
+  parseImportedExtensionPackFile,
+  parseImportedExtensionPackFiles,
+} from '../export/packArchive';
+import {
   buildProjectArchiveBundle,
   buildPureProjectJson,
   parseImportedProjectArchive,
+  parseImportedProjectFiles,
   parseImportedPureProjectFile,
 } from '../export/projectArchive';
+import { mergeAttachedScriptFilesToPack } from '../extensions/scriptLibScanner';
 import { buildZipBytes } from '../export/zipWriter';
 import {
   DEMO_PROJECTS,
@@ -551,17 +561,36 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
     expect('localExtensions' in pureExport).toBe(false);
     expect(pureExport.enabledCapabilities).toEqual([RT_PACK_ID, globalV2.id]);
 
-    // 2. .polyblock.zip bundles ALL referenced packs (both rt and globalV2, zero default-pack special-casing) + board
+    // 2. .polyblock.zip bundles ALL referenced packs in standard directory layout (`extensions/<id>/pack.polyext.json` + `mock/` + `libs/`) + board
     const archiveGlobal = buildProjectArchiveBundle(
       projUsingGlobal,
       extensionRegistry.listAll(),
     );
     expect(archiveGlobal.entries.map((e) => e.path)).toEqual([
       'project.polyblock.json',
-      'extensions/my-robot-api.polyext.json',
-      'extensions/rt.polyext.json',
+      'extensions/my-robot-api/pack.polyext.json',
+      'extensions/my-robot-api/mock/robot.js',
+      'extensions/my-robot-api/mock/robot.lua',
+      'extensions/my-robot-api/mock/robot.py',
+      'extensions/rt/pack.polyext.json',
+      'extensions/rt/mock/rt.js',
+      'extensions/rt/mock/rt.lua',
+      'extensions/rt/mock/rt.py',
       'boards/generic-script.polyboard.json',
     ]);
+    const rtArchiveManifest = JSON.parse(
+      String(
+        archiveGlobal.entries.find(
+          (e) => e.path === 'extensions/rt/pack.polyext.json',
+        )!.content,
+      ),
+    ) as { sandboxMock?: Record<string, unknown> };
+    expect('sources' in (rtArchiveManifest.sandboxMock ?? {})).toBe(false);
+    expect(rtArchiveManifest.sandboxMock?.files).toEqual({
+      js: 'mock/rt.js',
+      lua: 'mock/rt.lua',
+      python: 'mock/rt.py',
+    });
 
     // Strategy 1: importing .polyblock.zip strictly locks ALL bundled packs + board into the project
     // without mutating global registries, and survives subsequent removal/upgrade of global packs!
@@ -614,6 +643,243 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
     expect(importedPureMissing.missingPackIds).toEqual([globalV2.id]);
 
     extensionRegistry.setActiveProjectLocalPacks([]);
+  });
+
+  it('round-trips .polyext.zip (with standalone mock/ & libs/) and pure template-only .polyext.json, rejecting bare files JSON & legacy inline sources', async () => {
+    const dualPack = validateExtensionPack({
+      format: 'polyblock-extension',
+      version: 1,
+      id: 'dual-script-pack',
+      name: '双目录测试包',
+      packVersion: '1.0.0',
+      iconLabel: 'DUAL',
+      color: '#10b981',
+      description: '同时含 sandboxMock 与 libs[] 的标准扩展包',
+      sections: [
+        {
+          id: 'main',
+          label: '双测',
+          blocks: [
+            {
+              type: 'ext_dual_ping',
+              kind: 'value',
+              outputType: 'Number',
+              message0: '双测 ping',
+              code: {
+                lua: { template: 'dual_lib.ping()' },
+                python: { template: 'dual_lib.ping()' },
+                js: { template: 'dual_lib.ping()' },
+              },
+            },
+          ],
+        },
+      ],
+      sandboxMock: {
+        moduleName: 'dual_hw',
+        sources: {
+          lua: 'return { read = function() return 7 end }',
+          python: 'def read():\n    return 7',
+          js: 'exports.read = () => 7;',
+        },
+      },
+      libs: [
+        {
+          moduleName: 'dual_lib',
+          role: 'entry',
+          sources: {
+            lua: 'local hw = require("dual_hw"); return { ping = function() return hw.read() * 2 end }',
+            python: 'import dual_hw\ndef ping():\n    return dual_hw.read() * 2',
+            js: 'const hw = require("dual_hw"); exports.ping = () => hw.read() * 2;',
+          },
+        },
+      ],
+    });
+
+    expect(packHasExternalScripts(dualPack)).toBe(true);
+    const zipArtifact = buildExtensionPackExportArtifact(dualPack);
+    expect(zipArtifact.kind).toBe('zip');
+    expect(zipArtifact.fileName).toBe('dual-script-pack.polyext.zip');
+    expect(zipArtifact.zipBytes).toBeInstanceOf(Uint8Array);
+    expect(zipArtifact.entries.map((e) => e.path)).toEqual([
+      'pack.polyext.json',
+      'mock/dual_hw.js',
+      'mock/dual_hw.lua',
+      'mock/dual_hw.py',
+      'libs/dual_lib.js',
+      'libs/dual_lib.lua',
+      'libs/dual_lib.py',
+    ]);
+    const manifestJson = zipArtifact.manifestJson as {
+      sandboxMock?: Record<string, unknown>;
+      libs?: Array<Record<string, unknown>>;
+    };
+    expect('sources' in (manifestJson.sandboxMock ?? {})).toBe(false);
+    expect(manifestJson.sandboxMock?.files).toEqual({
+      js: 'mock/dual_hw.js',
+      lua: 'mock/dual_hw.lua',
+      python: 'mock/dual_hw.py',
+    });
+    expect('sources' in (manifestJson.libs?.[0] ?? {})).toBe(false);
+    expect(manifestJson.libs?.[0]?.files).toEqual({
+      js: 'libs/dual_lib.js',
+      lua: 'libs/dual_lib.lua',
+      python: 'libs/dual_lib.py',
+    });
+
+    // Round-trip direct .polyext.zip
+    const rehydrated = await parseImportedExtensionPackFile(zipArtifact.zipBytes!);
+    expect(rehydrated.id).toBe('dual-script-pack');
+    expect(rehydrated.sandboxMock?.sources.lua).toContain('return 7');
+    expect(rehydrated.libs?.[0]?.sources.python).toContain('dual_hw.read() * 2');
+    expect(rehydrated.libs?.[0]?.role).toBe('entry');
+
+    // Round-trip OS-Explorer wrapped folder .polyext.zip (`dual-script-pack/pack.polyext.json`, ...)
+    const wrappedPackZip = buildZipBytes(
+      zipArtifact.entries.map((e) => ({
+        path: `dual-script-pack/${e.path}`,
+        content: e.content,
+      })),
+    );
+    const rehydratedWrapped = await parseImportedExtensionPackFile(wrappedPackZip);
+    expect(rehydratedWrapped.id).toBe('dual-script-pack');
+    expect(rehydratedWrapped.libs?.[0]?.sources.js).toContain('hw.read() * 2');
+
+    // Pure template-only pack (no mock, no libs) exports & imports as single `.polyext.json`
+    const templateOnlyPack = validateExtensionPack({
+      format: 'polyblock-extension',
+      version: 1,
+      id: 'pure-template-pack',
+      name: '纯模板包',
+      packVersion: '1.0.0',
+      sections: [
+        {
+          id: 'main',
+          label: '纯模板',
+          blocks: [
+            {
+              type: 'ext_pure_noop',
+              kind: 'statement',
+              message0: '空操作',
+              code: { lua: { template: '-- noop' } },
+            },
+          ],
+        },
+      ],
+    });
+    expect(packHasExternalScripts(templateOnlyPack)).toBe(false);
+    const jsonArtifact = buildExtensionPackExportArtifact(templateOnlyPack);
+    expect(jsonArtifact.kind).toBe('json');
+    expect(jsonArtifact.fileName).toBe('pure-template-pack.polyext.json');
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(jsonArtifact.manifestJson));
+    const rehydratedPure = await parseImportedExtensionPackFile(jsonBytes);
+    expect(rehydratedPure.id).toBe('pure-template-pack');
+
+    // Bare `pack.polyext.json` referencing `files` without zipping scripts must fail cleanly
+    const bareManifestBytes = new TextEncoder().encode(
+      JSON.stringify(zipArtifact.manifestJson),
+    );
+    await expect(parseImportedExtensionPackFile(bareManifestBytes)).rejects.toThrow(
+      /打包为 \.polyext\.zip/,
+    );
+
+    // Legacy JSON embedding inline `sources` must be strictly rejected
+    const legacyInlineBytes = new TextEncoder().encode(JSON.stringify(dualPack));
+    await expect(parseImportedExtensionPackFile(legacyInlineBytes)).rejects.toThrow(
+      /禁止在 JSON 中内嵌 sources/,
+    );
+
+    // Single-file hot-update: mock script matches sandboxMock, other scripts merge into libs[]
+    const hotMock = mergeAttachedScriptFilesToPack(dualPack, [
+      {
+        moduleName: 'dual_hw',
+        language: 'lua',
+        source: 'return { read = function() return 99 end }',
+      },
+      {
+        moduleName: 'dual_lib',
+        language: 'python',
+        source: 'import dual_hw\ndef ping():\n    return dual_hw.read() * 10',
+      },
+      {
+        moduleName: 'extra_helper',
+        language: 'js',
+        source: 'exports.k = 3;',
+        role: 'helper',
+      },
+    ]);
+    expect(hotMock.updatedMockModules).toEqual(['dual_hw']);
+    expect(hotMock.updatedLibModules).toEqual(['dual_lib', 'extra_helper']);
+    const validatedHot = validateExtensionPack(hotMock.nextPack);
+    expect(validatedHot.sandboxMock?.sources.lua).toContain('return 99');
+    expect(validatedHot.sandboxMock?.sources.python).toContain('return 7'); // untouched lang preserved
+    expect(validatedHot.libs?.find((l) => l.moduleName === 'dual_lib')?.sources.python).toContain('* 10');
+    expect(validatedHot.libs?.find((l) => l.moduleName === 'extra_helper')?.sources.js).toContain('exports.k = 3');
+
+    // Same-id standalone `pack.polyext.json` hot-update reuses existing mock/libs scripts cleanly without zipping
+    const editedManifest = {
+      ...zipArtifact.manifestJson,
+      name: '双目录测试包-热更新',
+      packVersion: '1.1.0',
+    };
+    const hotManifestBytes = new TextEncoder().encode(JSON.stringify(editedManifest));
+    const rehydratedFromManifest = await parseImportedExtensionPackFile(
+      hotManifestBytes,
+      { findExistingPack: (id) => (id === dualPack.id ? dualPack : undefined) },
+    );
+    expect(rehydratedFromManifest.name).toBe('双目录测试包-热更新');
+    expect(rehydratedFromManifest.packVersion).toBe('1.1.0');
+    expect(rehydratedFromManifest.sandboxMock?.sources.lua).toContain('return 7');
+    expect(rehydratedFromManifest.libs?.[0]?.sources.js).toContain('hw.read() * 2');
+
+    // Adding a brand-new language script file in standalone `pack.polyext.json` not present in existing pack rejects cleanly
+    const manifestWithNewLang = JSON.parse(JSON.stringify(zipArtifact.manifestJson)) as {
+      sandboxMock: { files: Record<string, string> };
+    };
+    manifestWithNewLang.sandboxMock.files.ruby = 'mock/dual_hw.rb';
+    await expect(
+      parseImportedExtensionPackFile(
+        new TextEncoder().encode(JSON.stringify(manifestWithNewLang)),
+        { findExistingPack: (id) => (id === dualPack.id ? dualPack : undefined) },
+      ),
+    ).rejects.toThrow(/导入文件夹/);
+
+    // Direct browser folder import (`<input webkitdirectory>`) unwraps folder name & ignores OS metadata
+    const fromFolder = parseImportedExtensionPackFiles([
+      { path: 'dual-script-pack/.DS_Store', text: 'junk' },
+      ...zipArtifact.entries.map((e) => ({
+        path: `dual-script-pack/${e.path}`,
+        text: String(e.content),
+      })),
+    ]);
+    expect(fromFolder.id).toBe('dual-script-pack');
+    expect(fromFolder.sandboxMock?.sources.lua).toContain('return 7');
+    expect(fromFolder.libs?.[0]?.sources.python).toContain('dual_hw.read() * 2');
+
+    // Direct browser folder import for a full standard project directory
+    const projForFolder = {
+      ...instantiateProjectFromTemplate('blank_project'),
+      enabledCapabilities: [dualPack.id],
+      localExtensions: [dualPack],
+    };
+    const projArchive = buildProjectArchiveBundle(projForFolder, extensionRegistry.listAll());
+    const fromProjFolder = parseImportedProjectFiles(
+      [
+        { path: 'my_robot_proj/.DS_Store', text: '' },
+        ...projArchive.entries.map((e) => ({
+          path: `my_robot_proj/${e.path}`,
+          text: String(e.content),
+        })),
+      ],
+      'my_robot_proj',
+      [],
+    );
+    expect(fromProjFolder.project.localExtensions?.map((p) => p.id)).toEqual([
+      'dual-script-pack',
+    ]);
+    expect(fromProjFolder.project.localExtensions?.[0]?.sandboxMock?.sources.lua).toContain(
+      'return 7',
+    );
+    expect(fromProjFolder.missingPackIds).toEqual([]);
   });
 
   it('validates declarative simWidgets, isolates pack-scoped keys across colliding packs, and handles append/clear/reset', () => {
@@ -1642,6 +1908,7 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
     const pathMod = 'node:path';
     const procMod = 'node:process';
     const fs = (await import(/* @vite-ignore */ fsMod)) as {
+      existsSync(p: string): boolean;
       readFileSync(p: string, enc: string): string;
       readdirSync(p: string, opts: { withFileTypes: true }): Array<{
         name: string;
@@ -1671,6 +1938,11 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
           } & Record<string, unknown>;
         };
         ExtensionBlockDef: {
+          properties: Record<string, unknown>;
+        };
+        ExtensionModuleSource: {
+          required: string[];
+          additionalProperties: boolean;
           properties: Record<string, unknown>;
         };
         SimWidgetSpec: {
@@ -1713,13 +1985,42 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       polyextSchema.definitions.SimWidgetSpec.properties.kind.enum,
     );
 
-    // 2. Verify all default packs + sample template conform to validator AND schema keys
+    const allowedModuleKeys = new Set(
+      Object.keys(polyextSchema.definitions.ExtensionModuleSource.properties),
+    );
+    expect(polyextSchema.definitions.ExtensionModuleSource.required).toEqual([
+      'moduleName',
+      'files',
+    ]);
+    expect(allowedModuleKeys.has('sources')).toBe(false);
+    expect(polyextSchema.definitions.ExtensionModuleSource.additionalProperties).toBe(false);
+
+    // 2. Verify all default packs + sample template conform to validator AND on-disk manifest schema keys
     for (const pack of [...DEFAULT_EXTENSION_PACKS, SAMPLE_CUSTOM_EXTENSION_TEMPLATE]) {
       const validated = validateExtensionPack(pack);
-      for (const key of Object.keys(pack)) {
+      const pureManifest = buildPurePackManifestJson(pack);
+      for (const key of Object.keys(pureManifest)) {
         expect(allowedPackKeys.has(key), `unexpected pack key "${key}" in ${pack.id}`).toBe(
           true,
         );
+      }
+      if (pureManifest.sandboxMock && typeof pureManifest.sandboxMock === 'object') {
+        for (const key of Object.keys(pureManifest.sandboxMock as Record<string, unknown>)) {
+          expect(
+            allowedModuleKeys.has(key),
+            `unexpected sandboxMock key "${key}" in ${pack.id}`,
+          ).toBe(true);
+        }
+      }
+      if (Array.isArray(pureManifest.libs)) {
+        for (const lib of pureManifest.libs as Array<Record<string, unknown>>) {
+          for (const key of Object.keys(lib)) {
+            expect(
+              allowedModuleKeys.has(key),
+              `unexpected lib key "${key}" in ${pack.id}`,
+            ).toBe(true);
+          }
+        }
       }
       for (const sec of pack.sections) {
         for (const key of Object.keys(sec)) {
@@ -1874,6 +2175,7 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       'src/core/highlight.ts',
       'src/core/extensions/scriptLibScanner.ts',
       'src/core/extensions/moduleResolver.ts',
+      'src/core/export/packArchive.ts',
       'src/core/runners/logParser.ts',
     ];
     for (const relPath of languageAgnosticCoreFiles) {
@@ -1918,11 +2220,75 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       'src/workers/runtimeScheduler.ts must use language-agnostic async turn naming (no Python-specific names)',
     ).not.toMatch(/\b(waitPython|resumePython|pyTurn|pySlice|resolvePySlice)\b/);
 
-    // 10. Standard project directory & zero nested-JSON guardrail:
-    //     - Zero flat `src/demos/*.polyblock.json` files
+    // 10. Standard project & extension-pack directory guardrails (zero nested JSON, zero inline script strings):
+    //     - Zero flat `src/demos/*.polyblock.json`, `src/packs/*.polyext.json`, `src/demos/*/extensions/*.polyext.json`, or `src/templates/sample-extension.polyext.json`
     //     - Every `src/demos/<id>/project.polyblock.json` has ZERO inline `localExtensions`/`bundledExtensions`/`localTargetProfile`
-    //     - Every `src/demos/<id>/extensions/*.polyext.json` validates against polyext validator AND schema
+    //     - Every extension pack directory (`src/packs/<id>/`, `src/demos/<id>/extensions/<packId>/`, `src/templates/sample-extension/`) has
+    //       a pure `pack.polyext.json` with `files` references (ZERO inline `sources`), every referenced script exists on disk, and hydrates cleanly
     //     - Zero `bundledExtensions` references anywhere in runtime code
+    const assertPackDirPure = (packDir: string, label: string) => {
+      const manifestPath = path.join(packDir, 'pack.polyext.json');
+      expect(fs.existsSync(manifestPath), `${label}: missing pack.polyext.json`).toBe(true);
+      const rawExt = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+      for (const key of Object.keys(rawExt)) {
+        expect(
+          allowedPackKeys.has(key),
+          `unexpected pack key "${key}" in ${label}/pack.polyext.json`,
+        ).toBe(true);
+      }
+      const checkModuleDisk = (modObj: unknown, field: string) => {
+        if (!modObj || typeof modObj !== 'object' || Array.isArray(modObj)) return;
+        const m = modObj as Record<string, unknown>;
+        expect('sources' in m, `${label}/pack.polyext.json ${field} must NOT inline sources`).toBe(
+          false,
+        );
+        for (const k of Object.keys(m)) {
+          expect(allowedModuleKeys.has(k), `unexpected ${field} key "${k}" in ${label}`).toBe(
+            true,
+          );
+        }
+        const filesMap = (m.files ?? {}) as Record<string, string>;
+        for (const [langKey, relFile] of Object.entries(filesMap)) {
+          const absFile = path.join(packDir, relFile);
+          expect(
+            fs.existsSync(absFile),
+            `${label}: ${field}.files.${langKey} target "${relFile}" must exist on disk`,
+          ).toBe(true);
+        }
+      };
+      if (rawExt.sandboxMock !== undefined) {
+        checkModuleDisk(rawExt.sandboxMock, 'sandboxMock');
+      }
+      if (Array.isArray(rawExt.libs)) {
+        rawExt.libs.forEach((lib, i) => checkModuleDisk(lib, `libs[${i}]`));
+      }
+      const hydrated = hydratePackFromManifestAndFiles(rawExt, (relPath) => {
+        const abs = path.join(packDir, relPath);
+        return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : undefined;
+      });
+      expect('builtin' in hydrated).toBe(false);
+    };
+
+    const packsDir = path.join(repoRoot, 'src/packs');
+    for (const entry of fs.readdirSync(packsDir, { withFileTypes: true })) {
+      if (entry.isFile()) {
+        expect(
+          entry.name,
+          `src/packs/${entry.name} must not be a flat .polyext.json (use src/packs/<id>/pack.polyext.json)`,
+        ).not.toMatch(/\.polyext\.json$/i);
+      } else if (entry.isDirectory()) {
+        assertPackDirPure(path.join(packsDir, entry.name), `src/packs/${entry.name}`);
+      }
+    }
+    expect(
+      fs.existsSync(path.join(repoRoot, 'src/templates/sample-extension.polyext.json')),
+      'src/templates/sample-extension must be a directory, not a flat .polyext.json',
+    ).toBe(false);
+    assertPackDirPure(
+      path.join(repoRoot, 'src/templates/sample-extension'),
+      'src/templates/sample-extension',
+    );
+
     const demosDir = path.join(repoRoot, 'src/demos');
     for (const entry of fs.readdirSync(demosDir, { withFileTypes: true })) {
       if (entry.isFile()) {
@@ -1945,21 +2311,17 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
 
         if (subEntries.some((s) => s.isDirectory() && s.name === 'extensions')) {
           const demoExtDir = path.join(demoSubDir, 'extensions');
-          const extFiles = fs
-            .readdirSync(demoExtDir, { withFileTypes: true })
-            .filter((e) => e.isFile() && e.name.endsWith('.polyext.json'))
-            .map((e) => e.name);
-          for (const extFile of extFiles) {
-            const rawExt = JSON.parse(
-              fs.readFileSync(path.join(demoExtDir, extFile), 'utf8'),
-            ) as Record<string, unknown>;
-            const validated = validateExtensionPack(rawExt);
-            expect('builtin' in validated).toBe(false);
-            for (const key of Object.keys(rawExt)) {
+          for (const extEntry of fs.readdirSync(demoExtDir, { withFileTypes: true })) {
+            if (extEntry.isFile()) {
               expect(
-                allowedPackKeys.has(key),
-                `unexpected pack key "${key}" in src/demos/${entry.name}/extensions/${extFile}`,
-              ).toBe(true);
+                extEntry.name,
+                `src/demos/${entry.name}/extensions/${extEntry.name} must not be a flat .polyext.json (use extensions/<id>/pack.polyext.json)`,
+              ).not.toMatch(/\.polyext\.json$/i);
+            } else if (extEntry.isDirectory()) {
+              assertPackDirPure(
+                path.join(demoExtDir, extEntry.name),
+                `src/demos/${entry.name}/extensions/${extEntry.name}`,
+              );
             }
           }
         }
@@ -2021,6 +2383,10 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
         src,
         `${filePath}: src/core/ must never depend on src/plugins/ (plugins register inward into core)`,
       ).not.toMatch(/from\s+['"][^'"]*plugins\//);
+      expect(
+        src,
+        `${filePath}: src/core/ persistence must use pure IndexedDB (zero legacy localStorage)`,
+      ).not.toMatch(/\blocalStorage\b/);
     }
 
     const workerFiles = nonTestSrcFiles.filter((fp) =>

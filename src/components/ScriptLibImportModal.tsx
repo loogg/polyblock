@@ -599,8 +599,8 @@ export function ScriptLibImportModal({
         <div className="script-lib-footer">
           <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
             {files.length > 0
-              ? `将生成标准 .polyext.json（含 ${distinctModuleCount} 个源码模块，${selectedCount} 个积木）`
-              : '提示：生成后随时可导出 .polyext.json 微调或提升到全局扩展库'}
+              ? `将生成标准扩展包（含 ${distinctModuleCount} 个独立脚本模块，${selectedCount} 个积木）`
+              : '提示：生成后随时可导出 .polyext.zip、热更新单脚本或提升到全局扩展库'}
           </span>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn-outline" onClick={onClose}>

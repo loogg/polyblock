@@ -115,7 +115,7 @@
     },
     "ExtensionModuleSource": {
       "type": "object",
-      "required": ["moduleName", "sources"],
+      "required": ["moduleName", "files"],
       "additionalProperties": false,
       "properties": {
         "moduleName": {
@@ -128,17 +128,17 @@
           "enum": ["entry", "helper"],
           "description": "可选角色标注：entry（入口库，暴露给积木调用）或 helper（辅助依赖表，如 crc16_table.lua）。"
         },
-        "sources": {
+        "files": {
           "type": "object",
           "minProperties": 1,
           "propertyNames": { "$ref": "#/definitions/LanguageIdKey" },
           "properties": {
-            "lua": { "type": "string", "description": "Lua 5.4 模块源码。" },
-            "python": { "type": "string", "description": "Python 3 模块源码。" },
-            "js": { "type": "string", "description": "JavaScript (ES2023 / CommonJS) 模块源码。" }
+            "lua": { "type": "string", "minLength": 1, "description": "相对包目录的 Lua 5.4 脚本路径（如 mock/mod.lua 或 libs/mod.lua）。" },
+            "python": { "type": "string", "minLength": 1, "description": "相对包目录的 Python 3 脚本路径（如 mock/mod.py 或 libs/mod.py）。" },
+            "js": { "type": "string", "minLength": 1, "description": "相对包目录的 JavaScript (ES2023 / CommonJS) 脚本路径（如 mock/mod.js 或 libs/mod.js）。" }
           },
-          "additionalProperties": { "type": "string" },
-          "description": "按目标语言 ID 映射的模块源码（至少提供一种语言，如 { \"lua\": \"...\", \"python\": \"...\" }，支持任意未来语言 ID）。"
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "description": "按目标语言 ID 映射的独立脚本相对路径（严禁在 JSON 内嵌代码字符串；完整扩展包以目录或 .polyext.zip 组织）。"
         }
       }
     },
