@@ -407,7 +407,7 @@ export function useExtensionActions({
           parts.push(`libs 脚本库 ${merged.updatedLibModules.join(', ')}`);
         }
         notify(
-          `已热更新项目私有包「${validated.name}」的${parts.join(' 与 ') || '脚本源码'}`,
+          `已热更新项目私有包「${validated.name}」的 ${parts.join(' 与 ') || '脚本源码'}`,
         );
       } catch (err) {
         notify(
@@ -454,7 +454,7 @@ export function useExtensionActions({
           parts.push(`libs 脚本库 ${merged.updatedLibModules.join(', ')}`);
         }
         notify(
-          `已热更新全局扩展包「${updated.name}」的${parts.join(' 与 ') || '脚本源码'}`,
+          `已热更新全局扩展包「${updated.name}」的 ${parts.join(' 与 ') || '脚本源码'}`,
         );
       } catch (err) {
         notify(
