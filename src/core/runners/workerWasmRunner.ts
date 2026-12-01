@@ -1,12 +1,13 @@
-import type { RuntimeTelemetry, ScriptLanguageId } from '../../types/project';
+import type { LogLevel, RuntimeTelemetry, ScriptLanguageId } from '../../types/project';
 import { backendRegistry } from '../backends/registry';
-import { extractErrorLine, parseStdoutLine } from './logParser';
+import { extractErrorLine, normalizeStructuredLogLevel } from './logParser';
 import type { RunCallbacks, RunRequest, RunResult, ScriptRunner } from './types';
 
 interface WorkerReply {
   type:
     | 'STDOUT'
     | 'STDERR'
+    | 'LOG'
     | 'STEP'
     | 'PAUSED'
     | 'RESUMED'
@@ -18,6 +19,7 @@ interface WorkerReply {
     | 'ERROR';
   runId: string;
   line?: string;
+  level?: LogLevel;
   blockId?: string;
   vars?: Record<string, string>;
   reason?: 'breakpoint' | 'step';
@@ -176,8 +178,12 @@ export class WorkerWasmRunner implements ScriptRunner {
         if (!msg || msg.runId !== this.activeRunId) return;
 
         if (msg.type === 'STDOUT' && msg.line !== undefined) {
-          const parsed = parseStdoutLine(msg.line);
-          callbacks.onLog(parsed.level, parsed.message);
+          callbacks.onLog('print', msg.line);
+          return;
+        }
+
+        if (msg.type === 'LOG' && msg.message !== undefined) {
+          callbacks.onLog(normalizeStructuredLogLevel(msg.level), msg.message);
           return;
         }
 

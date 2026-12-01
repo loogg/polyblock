@@ -7,7 +7,7 @@ export type PageId = 'blocks' | 'projects' | 'devices' | 'extensions' | 'setting
 
 export type ThemeMode = 'light' | 'dark';
 
-export type LogLevel = 'print' | 'info' | 'warn' | 'error' | 'ok' | 'system';
+export type LogLevel = 'print' | 'debug' | 'info' | 'warn' | 'error' | 'system';
 
 export type ExecutionSpeedId = 'realtime' | 'animate' | 'slow';
 

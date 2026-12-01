@@ -52,6 +52,8 @@ async function ensureMicroPython(wasmUrl: string): Promise<MicroPythonInstance> 
     final_snap: (varsJson: string) => {
       host.getActiveSession()?.setFinalVars(varsJson);
     },
+    log: (level: unknown, message: unknown) =>
+      host.emitLog(String(level ?? 'info'), message === undefined || message === null ? '' : String(message)),
     sim_set: (kind: string, value: unknown) =>
       host.emitScopedState(undefined, kind, value),
     sim_set_scoped: (packId: string, kind: string, value: unknown) =>

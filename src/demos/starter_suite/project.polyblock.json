@@ -3,7 +3,7 @@
   "version": 3,
   "id": "proj_starter_suite",
   "name": "入门演示项目",
-  "description": "纯脚本环境（零外设、零定时器）：3 个独立入门句柄（每句柄唯一 on_start），分别演示顺序累加日志（main_vm）、延时与断点单步（step_debug_vm）、随机采样阈值告警（alarm_vm）。",
+  "description": "纯脚本环境（零外设、零定时器）：3 个独立入门句柄（每句柄唯一 on_start），分别演示顺序累加打印（main_vm）、延时与断点单步（step_debug_vm）、随机采样阈值告警（alarm_vm）。",
   "language": "lua",
   "targetProfileId": "generic-script",
   "enabledCapabilities": [],
@@ -12,7 +12,7 @@
     {
       "id": "hdl_starter_suite_main_vm",
       "name": "main_vm",
-      "description": "顺序累加与日志输出句柄",
+      "description": "顺序累加与打印输出句柄",
       "color": "#4f46e5",
       "autoStart": true,
       "capabilityConfigs": {},
@@ -56,13 +56,10 @@
                         },
                         "next": {
                           "block": {
-                            "type": "poly_log",
-                            "id": "log_start",
-                            "fields": {
-                              "LEVEL": "INFO"
-                            },
+                            "type": "poly_print",
+                            "id": "print_start",
                             "inputs": {
-                              "MESSAGE": {
+                              "VALUE": {
                                 "block": {
                                   "type": "text",
                                   "id": "txt_start",
@@ -213,13 +210,10 @@
                                     },
                                     "next": {
                                       "block": {
-                                        "type": "poly_log",
-                                        "id": "log_done",
-                                        "fields": {
-                                          "LEVEL": "OK"
-                                        },
+                                        "type": "poly_print",
+                                        "id": "print_done",
                                         "inputs": {
-                                          "MESSAGE": {
+                                          "VALUE": {
                                             "block": {
                                               "type": "text",
                                               "id": "txt_done",
@@ -307,13 +301,10 @@
                         },
                         "next": {
                           "block": {
-                            "type": "poly_log",
-                            "id": "dbg_log_begin",
-                            "fields": {
-                              "LEVEL": "INFO"
-                            },
+                            "type": "poly_print",
+                            "id": "dbg_print_begin",
                             "inputs": {
-                              "MESSAGE": {
+                              "VALUE": {
                                 "block": {
                                   "type": "text",
                                   "id": "dbg_txt_begin",
@@ -426,13 +417,10 @@
                                 },
                                 "next": {
                                   "block": {
-                                    "type": "poly_log",
-                                    "id": "dbg_log_end",
-                                    "fields": {
-                                      "LEVEL": "OK"
-                                    },
+                                    "type": "poly_print",
+                                    "id": "dbg_print_end",
                                     "inputs": {
-                                      "MESSAGE": {
+                                      "VALUE": {
                                         "block": {
                                           "type": "text",
                                           "id": "dbg_txt_end",
@@ -498,13 +486,10 @@
                   "inputs": {
                     "BODY": {
                       "block": {
-                        "type": "poly_log",
+                        "type": "poly_print",
                         "id": "alarm_init",
-                        "fields": {
-                          "LEVEL": "INFO"
-                        },
                         "inputs": {
-                          "MESSAGE": {
+                          "VALUE": {
                             "block": {
                               "type": "text",
                               "id": "alarm_init_txt",
@@ -606,13 +591,10 @@
                                         },
                                         "DO0": {
                                           "block": {
-                                            "type": "poly_log",
-                                            "id": "log_warn",
-                                            "fields": {
-                                              "LEVEL": "WARN"
-                                            },
+                                            "type": "poly_print",
+                                            "id": "print_warn",
                                             "inputs": {
-                                              "MESSAGE": {
+                                              "VALUE": {
                                                 "block": {
                                                   "type": "text_join",
                                                   "id": "join_warn",

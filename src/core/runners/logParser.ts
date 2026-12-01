@@ -1,21 +1,18 @@
 import type { LogLevel, ScriptLanguageId } from '../../types/project';
 import { backendRegistry } from '../backends/registry';
 
-export interface ParsedOutputLine {
-  level: LogLevel;
-  message: string;
-}
+export type StructuredLogLevel = Extract<LogLevel, 'debug' | 'info' | 'warn' | 'error'>;
 
-const LEVEL_PREFIX_RE = /^\[(INFO|WARN|ERROR|OK)\]\s?(.*)$/;
-
-export function parseStdoutLine(rawLine: string): ParsedOutputLine {
-  const match = LEVEL_PREFIX_RE.exec(rawLine);
-  if (match) {
-    const tag = match[1].toLowerCase() as 'info' | 'warn' | 'error' | 'ok';
-    return { level: tag, message: match[2] };
-  }
-
-  return { level: 'print', message: rawLine };
+/**
+ * Normalizes a structured log level emitted by a logger mock or host channel
+ * (`dbg` / `debug` / `info` / `warn` / `error`) into a canonical `LogLevel`.
+ */
+export function normalizeStructuredLogLevel(raw: unknown): StructuredLogLevel {
+  const key = String(raw ?? 'info').trim().toLowerCase();
+  if (key === 'dbg' || key === 'debug') return 'debug';
+  if (key === 'warn' || key === 'warning') return 'warn';
+  if (key === 'err' || key === 'error') return 'error';
+  return 'info';
 }
 
 export function extractErrorLine(

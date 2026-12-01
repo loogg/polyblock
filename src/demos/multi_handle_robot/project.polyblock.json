@@ -8,6 +8,7 @@
   "targetProfileId": "virtual-board-rt",
   "enabledCapabilities": [
     "rt",
+    "logger",
     "virtual-board",
     "clock-timer",
     "robot-drive",
@@ -171,10 +172,11 @@
                                             },
                                             "next": {
                                               "block": {
-                                                "type": "poly_log",
+                                                "type": "ext_logger_tag",
                                                 "id": "fg_d_boot_log",
                                                 "fields": {
-                                                  "LEVEL": "INFO"
+                                                  "LEVEL": "info",
+                                                  "TAG": "drive"
                                                 },
                                                 "inputs": {
                                                   "MESSAGE": {
@@ -516,10 +518,10 @@
                         },
                         "next": {
                           "block": {
-                            "type": "poly_log",
+                            "type": "ext_logger_log",
                             "id": "fg_d_t1_log",
                             "fields": {
-                              "LEVEL": "INFO"
+                              "LEVEL": "dbg"
                             },
                             "inputs": {
                               "MESSAGE": {
@@ -597,10 +599,10 @@
                             },
                             "next": {
                               "block": {
-                                "type": "poly_log",
+                                "type": "ext_logger_log",
                                 "id": "fg_d_btn_log",
                                 "fields": {
-                                  "LEVEL": "WARN"
+                                  "LEVEL": "warn"
                                 },
                                 "inputs": {
                                   "MESSAGE": {
@@ -658,10 +660,11 @@
                                 },
                                 "next": {
                                   "block": {
-                                    "type": "poly_log",
+                                    "type": "ext_logger_tag",
                                     "id": "fg_d_es_log",
                                     "fields": {
-                                      "LEVEL": "WARN"
+                                      "LEVEL": "error",
+                                      "TAG": "estop"
                                     },
                                     "inputs": {
                                       "MESSAGE": {
@@ -717,10 +720,11 @@
                             },
                             "next": {
                               "block": {
-                                "type": "poly_log",
+                                "type": "ext_logger_tag",
                                 "id": "fg_d_es_rlog",
                                 "fields": {
-                                  "LEVEL": "OK"
+                                  "LEVEL": "info",
+                                  "TAG": "estop"
                                 },
                                 "inputs": {
                                   "MESSAGE": {
@@ -757,10 +761,10 @@
                             "id": "fg_d_stop_srv",
                             "next": {
                               "block": {
-                                "type": "poly_log",
+                                "type": "ext_logger_log",
                                 "id": "fg_d_stop_log",
                                 "fields": {
-                                  "LEVEL": "OK"
+                                  "LEVEL": "info"
                                 },
                                 "inputs": {
                                   "MESSAGE": {
@@ -880,10 +884,10 @@
                                         "id": "fg_p_ctr",
                                         "next": {
                                           "block": {
-                                            "type": "poly_log",
+                                            "type": "ext_logger_log",
                                             "id": "fg_p_done",
                                             "fields": {
-                                              "LEVEL": "OK"
+                                              "LEVEL": "info"
                                             },
                                             "inputs": {
                                               "MESSAGE": {
@@ -1039,10 +1043,11 @@
                                         },
                                         "next": {
                                           "block": {
-                                            "type": "poly_log",
+                                            "type": "ext_logger_tag",
                                             "id": "fg_s_log",
                                             "fields": {
-                                              "LEVEL": "INFO"
+                                              "LEVEL": "info",
+                                              "TAG": "sensor"
                                             },
                                             "inputs": {
                                               "MESSAGE": {
@@ -1310,10 +1315,10 @@
                             },
                             "next": {
                               "block": {
-                                "type": "poly_log",
+                                "type": "ext_logger_log",
                                 "id": "fg_s_st_log",
                                 "fields": {
-                                  "LEVEL": "OK"
+                                  "LEVEL": "info"
                                 },
                                 "inputs": {
                                   "MESSAGE": {
@@ -1455,10 +1460,11 @@
                                     },
                                     "next": {
                                       "block": {
-                                        "type": "poly_log",
+                                        "type": "ext_logger_tag",
                                         "id": "fg_t_log",
                                         "fields": {
-                                          "LEVEL": "INFO"
+                                          "LEVEL": "info",
+                                          "TAG": "telemetry"
                                         },
                                         "inputs": {
                                           "MESSAGE": {
@@ -1707,10 +1713,10 @@
                   "inputs": {
                     "BODY": {
                       "block": {
-                        "type": "poly_log",
+                        "type": "ext_logger_log",
                         "id": "fg_t_st_log",
                         "fields": {
-                          "LEVEL": "OK"
+                          "LEVEL": "info"
                         },
                         "inputs": {
                           "MESSAGE": {

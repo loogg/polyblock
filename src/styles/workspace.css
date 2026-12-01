@@ -1214,10 +1214,11 @@
 
 .log-lvl.print { background: rgba(13, 148, 136, 0.16); color: #0f766e; }
 [data-theme='dark'] .log-lvl.print { color: #2dd4bf; }
+.log-lvl.debug { background: rgba(124, 58, 237, 0.14); color: #6d28d9; }
+[data-theme='dark'] .log-lvl.debug { background: rgba(167, 139, 250, 0.18); color: #c4b5fd; }
 .log-lvl.info { background: var(--accent-soft); color: var(--accent-text); }
 .log-lvl.warn { background: var(--warning-soft); color: var(--warning); }
 .log-lvl.error { background: var(--danger-soft); color: var(--danger); }
-.log-lvl.ok { background: var(--success-soft); color: var(--success-text); }
 .log-lvl.system { background: var(--bg-input); color: var(--text-muted); }
 
 .log-msg {

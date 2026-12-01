@@ -31,7 +31,7 @@ import { registerPolyBlocks } from '../blocks/definitions';
 import { getDemoProjectById } from '../projects/defaultDemos';
 import { instantiateProjectFromTemplate } from '../projects/store';
 import { highlightCodeLine } from '../highlight';
-import { extractErrorLine, parseStdoutLine } from '../runners/logParser';
+import { extractErrorLine, normalizeStructuredLogLevel } from '../runners/logParser';
 import {
   PLANNED_RUNNER_SLOTS,
   RunnerManager,
@@ -43,7 +43,7 @@ import { WorkerDebugSession } from '../../workers/debugSession';
 import { WorkerProtocolHost } from '../../workers/workerProtocolHost';
 
 const starterDemoProject = getDemoProjectById('starter_suite')!.project;
-const STARTER_DEMO_LOGGER_WORKSPACE = starterDemoProject.handles[0].scripts[0].workspace;
+const STARTER_DEMO_MAIN_WORKSPACE = starterDemoProject.handles[0].scripts[0].workspace;
 const STARTER_STEP_DEBUG_WORKSPACE = starterDemoProject.handles[1].scripts[0].workspace;
 const STARTER_THRESHOLD_ALARM_WORKSPACE = starterDemoProject.handles[2].scripts[0].workspace;
 
@@ -114,14 +114,13 @@ const LIST_STATS_WORKSPACE: Record<string, unknown> = {
                       },
                       next: {
                         block: {
-                          type: 'poly_log',
-                          id: 'log_list_ok',
-                          fields: { LEVEL: 'OK' },
+                          type: 'poly_print',
+                          id: 'log_list_done',
                           inputs: {
-                            MESSAGE: {
+                            VALUE: {
                               block: {
                                 type: 'text',
-                                id: 'txt_list_ok',
+                                id: 'txt_list_done',
                                 fields: { TEXT: '列表统计完成' },
                               },
                             },
@@ -152,8 +151,8 @@ describe('PolyBlock Backends (Lua 5.4 & Python 3)', () => {
     registerPolyBlocks();
   });
 
-  it('generates clean Lua 5.4 code with exact SourceMap for default logger template', () => {
-    const ws = createLoadedWorkspace(STARTER_DEMO_LOGGER_WORKSPACE);
+  it('generates clean Lua 5.4 code with exact SourceMap for starter pure-script template', () => {
+    const ws = createLoadedWorkspace(STARTER_DEMO_MAIN_WORKSPACE);
     const lua = backendRegistry.get('lua');
     const res = lua.generate(ws);
 
@@ -163,15 +162,15 @@ describe('PolyBlock Backends (Lua 5.4 & Python 3)', () => {
     expect(res.code).toContain('function on_start()');
     expect(res.debugCode).toContain('coroutine.create(on_start)');
     expect(res.debugCode).toContain('__poly_init_scheduler');
-    expect(res.code).toContain('print("[INFO] " .. tostring(');
+    expect(res.code).toContain("print('任务启动，开始执行 3 轮累加...')");
     expect(res.code).toContain('for i = 1, 3 do');
     expect(res.code).toContain('print("最终 total" .. " = " .. tostring(total))');
-    expect(res.code).toContain('print("[OK] " .. tostring(');
+    expect(res.code).toContain("print('所有轮次执行完毕！')");
 
     // Bidirectional SourceMap verification
     expect(res.sourceMap['loop_main']).toBeDefined();
     expect(res.sourceMap['add_total']).toBeDefined();
-    expect(res.sourceMap['log_done']).toBeDefined();
+    expect(res.sourceMap['print_done']).toBeDefined();
     const addLine = res.sourceMap['add_total'].startLine;
     expect(res.lineToBlock[addLine]).toBe('add_total');
     expect(res.diagnostics).toHaveLength(0);
@@ -179,8 +178,8 @@ describe('PolyBlock Backends (Lua 5.4 & Python 3)', () => {
     ws.dispose();
   });
 
-  it('generates clean Python 3 code with exact SourceMap for default logger template', () => {
-    const ws = createLoadedWorkspace(STARTER_DEMO_LOGGER_WORKSPACE);
+  it('generates clean Python 3 code with exact SourceMap for starter pure-script template', () => {
+    const ws = createLoadedWorkspace(STARTER_DEMO_MAIN_WORKSPACE);
     const py = backendRegistry.get('python');
     const res = py.generate(ws);
 
@@ -192,10 +191,10 @@ describe('PolyBlock Backends (Lua 5.4 & Python 3)', () => {
     expect(res.code).toContain('Target: Python 3');
     expect(res.code).toContain('async def on_start():');
     expect(res.debugCode).toContain('_poly.init_scheduler');
-    expect(res.code).toContain('print("[INFO] " + str(');
+    expect(res.code).toContain("print('任务启动，开始执行 3 轮累加...')");
     expect(res.code).toContain('for i in range(int(1), 4):');
     expect(res.code).toContain('print("最终 total =", total)');
-    expect(res.code).toContain('print("[OK] " + str(');
+    expect(res.code).toContain("print('所有轮次执行完毕！')");
 
     expect(res.sourceMap['loop_main']).toBeDefined();
     expect(res.sourceMap['print_round']).toBeDefined();
@@ -206,7 +205,7 @@ describe('PolyBlock Backends (Lua 5.4 & Python 3)', () => {
   });
 
   it('generates clean JavaScript (ES2023) code with exact SourceMap and zero hidden magic helpers', () => {
-    const ws = createLoadedWorkspace(STARTER_DEMO_LOGGER_WORKSPACE);
+    const ws = createLoadedWorkspace(STARTER_DEMO_MAIN_WORKSPACE);
     const js = backendRegistry.get('js');
     const res = js.generate(ws);
 
@@ -217,10 +216,10 @@ describe('PolyBlock Backends (Lua 5.4 & Python 3)', () => {
     expect(res.code).toContain('async function on_start()');
     expect(res.code).not.toContain('let i = null;');
     expect(res.code).toContain('total += 10;');
-    expect(res.code).toContain('console.log("[INFO] " + String(');
+    expect(res.code).toContain("console.log('任务启动，开始执行 3 轮累加...');");
     expect(res.code).toContain('for (let i = 1; i <= 3; i++)');
     expect(res.code).toContain('console.log("最终 total =", total);');
-    expect(res.code).toContain('console.log("[OK] " + String(');
+    expect(res.code).toContain("console.log('所有轮次执行完毕！');");
     expect(res.debugCode).toContain('_poly.init_scheduler');
 
     expect(res.sourceMap['loop_main']).toBeDefined();
@@ -450,19 +449,22 @@ describe('PolyBlock Backends (Lua 5.4 & Python 3)', () => {
 });
 
 describe('Log parser & syntax highlighter', () => {
-  it('parses leveled log tags accurately', () => {
-    expect(parseStdoutLine('[INFO] hello')).toEqual({
-      level: 'info',
-      message: 'hello',
-    });
-    expect(parseStdoutLine('[WARN] over 70')).toEqual({
-      level: 'warn',
-      message: 'over 70',
-    });
-    expect(parseStdoutLine('plain output')).toEqual({
-      level: 'print',
-      message: 'plain output',
-    });
+  it('normalizes structured host LOG levels cleanly (dbg/debug/info/warn/error) and emits dedicated Worker LOG messages separate from STDOUT', () => {
+    expect(normalizeStructuredLogLevel('dbg')).toBe('debug');
+    expect(normalizeStructuredLogLevel('DEBUG')).toBe('debug');
+    expect(normalizeStructuredLogLevel('info')).toBe('info');
+    expect(normalizeStructuredLogLevel('WARN')).toBe('warn');
+    expect(normalizeStructuredLogLevel('error')).toBe('error');
+    expect(normalizeStructuredLogLevel('unknown')).toBe('info');
+
+    const posted: Record<string, unknown>[] = [];
+    const protoHost = new WorkerProtocolHost((p) => posted.push(p));
+    protoHost.emitLog('dbg', 'trace sample', 'run-1');
+    protoHost.emitLog('error', '[estop] halt', 'run-1');
+    expect(posted).toEqual([
+      { type: 'LOG', runId: 'run-1', level: 'debug', message: 'trace sample' },
+      { type: 'LOG', runId: 'run-1', level: 'error', message: '[estop] halt' },
+    ]);
   });
 
   it('extracts line numbers from Lua, Python, and JavaScript error messages', () => {

@@ -642,10 +642,10 @@ export function TopBar({
               type="button"
               className={`btn-ghost ${showConsole ? 'active' : ''}`}
               onClick={onToggleConsole}
-              title="显示/隐藏底部打印日志台"
+              title="显示/隐藏底部输出与日志台"
             >
               <Terminal size={14} />
-              <span>日志</span>
+              <span>控制台</span>
             </button>
           </>
         )}

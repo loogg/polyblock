@@ -4,10 +4,11 @@
   "version": 1,
   "id": "virtual-board-basic",
   "name": "虚拟硬件基础演示板（无定时）",
-  "description": "仅启用示例虚拟硬件外设包，不含 rt 运行时周期与定时器，演示不同项目的差异化能力装配。",
+  "description": "启用示例虚拟硬件外设包与设备日志包 logger（不含 rt 运行时周期与定时器），演示不同项目的差异化能力装配。",
   "defaultLanguage": "python",
   "maxHandles": 4,
   "capabilities": [
-    "virtual-board"
+    "virtual-board",
+    "logger"
   ]
 }

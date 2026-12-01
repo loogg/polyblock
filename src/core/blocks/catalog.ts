@@ -91,20 +91,13 @@ export const BLOCK_CATEGORIES: BlockCategorySpec[] = [
       {
         kind: 'block',
         type: 'poly_print',
-        keywords: '打印 print 输出 console 控制台 日志',
+        keywords: '打印 print 输出 console 控制台',
         inputs: { VALUE: textShadow('Hello PolyBlock!') },
       },
       {
         kind: 'block',
-        type: 'poly_log',
-        keywords: '日志 log info warn error ok 分级 调试',
-        fields: { LEVEL: 'INFO' },
-        inputs: { MESSAGE: textShadow('状态正常') },
-      },
-      {
-        kind: 'block',
         type: 'poly_print_kv',
-        keywords: '打印标签 变量 调试 debug kv label',
+        keywords: '打印标签 变量 键值 kv label print',
         fields: { LABEL: 'total' },
         inputs: { VALUE: numShadow(0) },
       },

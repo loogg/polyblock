@@ -99,7 +99,7 @@
 详见完整协议文档：[docs/specs/extension-pack-spec.md](../specs/extension-pack-spec.md) 与 [schemas/polyext.schema.json](../../schemas/polyext.schema.json)。
 
 - **Layer 0 边界**：10 个核心分类（`event #10`、`print #20`、`control #30`、`variables #40`、`math #50`、`logic #60`、`text #70`、`lists #80`、`dicts #85`、`functions #90`）涵盖所有零外部依赖语言原语；容器操作统一遵循纯值槽原则（`input_value`）。
-- **单轨 `sections[]` 与全包彻底平权**：`src/packs/` 下的默认种子包（`rt` 含 `rt.lifecycle` / `rt.timers` / `rt.tick`、`virtual-board`、`clock-timer`）与用户导入包完全遵循同一协议并享有同等管理权（无 `isBuiltin` 权限隔离，支持差分持久化与「恢复默认」）。
+- **单轨 `sections[]` 与全包彻底平权**：`src/packs/` 下的默认种子包（`rt` 含 `rt.lifecycle` / `rt.timers` / `rt.tick`、`logger` 设备分级日志、`virtual-board`、`clock-timer`）与用户导入包完全遵循同一协议并享有同等管理权（无 `isBuiltin` 权限隔离，支持差分持久化与「恢复默认」）。
 - **3 层作用域解析与交付解耦（`moduleResolver.ts`）**：
   1. 唯一优先级：`当前句柄脚本` > `项目私有/锁定包` > `全局扩展包`；同层级重复声明同一 `moduleName` 触发静态 Error 阻断运行与导出。
   2. 交付属性解耦：`libs[]`（真实纯脚本库，支持 `role: 'entry' | 'helper'`）在沙箱与真机 `.zip` 导出中共用；`sandboxMock` 仅在浏览器沙箱挂载，导出真机 `.zip` 时严格剥离。

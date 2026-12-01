@@ -127,9 +127,9 @@ export function SettingsPage({
 
         <div className="setting-row">
           <div>
-            <div style={{ fontWeight: 600, marginBottom: 2 }}>运行时自动展开打印日志台</div>
+            <div style={{ fontWeight: 600, marginBottom: 2 }}>运行时自动展开输出控制台</div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              点击顶部「运行」时若日志台处于收起状态，自动展开方便实时观察输出
+              点击顶部「运行」时若底部控制台处于收起状态，自动展开方便实时观察标准输出与设备日志
             </div>
           </div>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>

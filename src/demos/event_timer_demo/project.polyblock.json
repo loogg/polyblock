@@ -8,6 +8,7 @@
   "targetProfileId": "virtual-board-rt",
   "enabledCapabilities": [
     "rt",
+    "logger",
     "virtual-board"
   ],
   "activeHandleId": "hdl_event_timer_demo_board_vm",
@@ -168,10 +169,10 @@
                                                 },
                                                 "next": {
                                                   "block": {
-                                                    "type": "poly_log",
+                                                    "type": "ext_logger_log",
                                                     "id": "ev_start_log",
                                                     "fields": {
-                                                      "LEVEL": "INFO"
+                                                      "LEVEL": "info"
                                                     },
                                                     "inputs": {
                                                       "MESSAGE": {
@@ -297,10 +298,10 @@
                   "inputs": {
                     "BODY": {
                       "block": {
-                        "type": "poly_log",
+                        "type": "ext_logger_log",
                         "id": "ev_btn_log",
                         "fields": {
-                          "LEVEL": "WARN"
+                          "LEVEL": "warn"
                         },
                         "inputs": {
                           "MESSAGE": {
@@ -368,10 +369,10 @@
                             },
                             "next": {
                               "block": {
-                                "type": "poly_log",
+                                "type": "ext_logger_log",
                                 "id": "ev_stop_log",
                                 "fields": {
-                                  "LEVEL": "OK"
+                                  "LEVEL": "info"
                                 },
                                 "inputs": {
                                   "MESSAGE": {
@@ -740,10 +741,10 @@
                   "inputs": {
                     "BODY": {
                       "block": {
-                        "type": "poly_log",
+                        "type": "ext_logger_log",
                         "id": "ts_done_log",
                         "fields": {
-                          "LEVEL": "OK"
+                          "LEVEL": "info"
                         },
                         "inputs": {
                           "MESSAGE": {

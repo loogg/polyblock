@@ -132,6 +132,7 @@ self.onmessage = (event: MessageEvent<WorkerControlMessage>) => {
       session,
       scheduler,
       post,
+      emitLog,
       emitScopedState,
       getScopedState,
       emitCustomEvent,
@@ -151,6 +152,10 @@ self.onmessage = (event: MessageEvent<WorkerControlMessage>) => {
         engine.global.set('__poly_print', (...args: unknown[]) => {
           const line = args.map(formatLuaArg).join('\t');
           post({ type: 'STDOUT', runId, line });
+        });
+
+        engine.global.set('__poly_log', (level: unknown, message: unknown) => {
+          emitLog(String(level ?? 'info'), formatLuaArg(message));
         });
 
         engine.global.set('__poly_step', (blockId: string, varsJson: string) =>

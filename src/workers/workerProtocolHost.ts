@@ -2,6 +2,7 @@ import {
   qualifySimKey as qualifyScopedSimKey,
   resolveScopedSimStateMutation,
 } from '../core/extensions/simState';
+import { normalizeStructuredLogLevel } from '../core/runners/logParser';
 import {
   WorkerDebugSession,
   type WorkerControlMessage,
@@ -17,6 +18,7 @@ export interface WorkerRunContext {
   session: WorkerDebugSession;
   scheduler: WorkerRuntimeScheduler;
   post: (payload: Record<string, unknown>) => void;
+  emitLog: (level: string, message: string) => void;
   emitScopedState: (
     packId: string | undefined,
     rawKind: string,
@@ -57,6 +59,19 @@ export class WorkerProtocolHost {
 
   qualifySimKey(packId: string | undefined, rawKey: string): string {
     return qualifyScopedSimKey(packId ?? '', rawKey);
+  }
+
+  emitLog(
+    level: string,
+    message: string,
+    runIdOverride?: string,
+  ): void {
+    this.post({
+      type: 'LOG',
+      runId: runIdOverride ?? this.activeRunId,
+      level: normalizeStructuredLogLevel(level),
+      message: String(message ?? ''),
+    });
   }
 
   emitScopedState(
@@ -209,6 +224,7 @@ export class WorkerProtocolHost {
         session,
         scheduler,
         post: this.post,
+        emitLog: (level, message) => this.emitLog(level, message, runId),
         emitScopedState: (packId, rawKind, value) =>
           this.emitScopedState(packId, rawKind, value, runId),
         getScopedState: (packId, rawKey) => this.getScopedState(packId, rawKey),

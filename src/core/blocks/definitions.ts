@@ -57,7 +57,7 @@ export function registerPolyBlocks(): void {
         '程序主入口（on_start）。在事件驱动模式下运行于独立协程中，允许使用死循环与 sleep_ms 非阻塞等待，不影响事件回调响应。',
     },
 
-    // --- 打印与日志 (Print & Logging) ---
+    // --- 打印 (Print) ---
     {
       type: 'poly_print',
       message0: '打印 %1',
@@ -65,28 +65,7 @@ export function registerPolyBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       style: 'print_blocks',
-      tooltip: '向打印日志控制台输出文本或表达式的值。',
-    },
-    {
-      type: 'poly_log',
-      message0: '日志 %1 %2',
-      args0: [
-        {
-          type: 'field_dropdown',
-          name: 'LEVEL',
-          options: [
-            ['INFO', 'INFO'],
-            ['WARN', 'WARN'],
-            ['ERROR', 'ERROR'],
-            ['OK', 'OK'],
-          ],
-        },
-        { type: 'input_value', name: 'MESSAGE' },
-      ],
-      previousStatement: null,
-      nextStatement: null,
-      style: 'print_blocks',
-      tooltip: '输出带级别标签的结构化日志，便于筛选与排查。',
+      tooltip: '向标准输出打印文本或表达式的值（纯语言 print，不依赖 logger 扩展包）。',
     },
     {
       type: 'poly_print_kv',

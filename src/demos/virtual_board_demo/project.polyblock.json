@@ -3,11 +3,12 @@
   "version": 3,
   "id": "proj_virtual_board_demo",
   "name": "智能温控与虚拟板联动",
-  "description": "中等难度（Python 3 + 外设与秒表）：启用虚拟硬件外设包与秒表包；含 LED/三色灯/OLED 自检（board_vm）、交互式温度滑块告警（temp_guard_vm）与核心字典耗时统计（dict_config_vm）。",
+  "description": "中等难度（Python 3 + 外设、日志与秒表）：启用虚拟硬件外设包、设备日志包（logger）与秒表包；含 LED/三色灯/OLED 自检（board_vm）、交互式温度滑块分级告警（temp_guard_vm）与核心字典耗时统计（dict_config_vm）。",
   "language": "python",
   "targetProfileId": "virtual-board-basic",
   "enabledCapabilities": [
     "virtual-board",
+    "logger",
     "clock-timer"
   ],
   "activeHandleId": "hdl_virtual_board_demo_board_vm",
@@ -109,10 +110,10 @@
                                                 },
                                                 "next": {
                                                   "block": {
-                                                    "type": "poly_log",
+                                                    "type": "ext_logger_log",
                                                     "id": "vb_log_done",
                                                     "fields": {
-                                                      "LEVEL": "OK"
+                                                      "LEVEL": "info"
                                                     },
                                                     "inputs": {
                                                       "MESSAGE": {
@@ -288,10 +289,10 @@
                                                   },
                                                   "next": {
                                                     "block": {
-                                                      "type": "poly_log",
+                                                      "type": "ext_logger_log",
                                                       "id": "vt_log_hi",
                                                       "fields": {
-                                                        "LEVEL": "WARN"
+                                                        "LEVEL": "warn"
                                                       },
                                                       "inputs": {
                                                         "MESSAGE": {
@@ -343,10 +344,10 @@
                                                   },
                                                   "next": {
                                                     "block": {
-                                                      "type": "poly_log",
+                                                      "type": "ext_logger_log",
                                                       "id": "vt_log_ok",
                                                       "fields": {
-                                                        "LEVEL": "OK"
+                                                        "LEVEL": "dbg"
                                                       },
                                                       "inputs": {
                                                         "MESSAGE": {

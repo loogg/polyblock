@@ -10,11 +10,12 @@ interface LogConsoleProps {
   onJumpToBlock: (blockId: string) => void;
 }
 
-type LogFilter = 'all' | 'print' | 'info' | 'warn' | 'error';
+type LogFilter = 'all' | 'print' | 'debug' | 'info' | 'warn' | 'error';
 
 const FILTER_OPTIONS: Array<{ id: LogFilter; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'print', label: 'PRINT' },
+  { id: 'debug', label: 'DBG' },
   { id: 'info', label: 'INFO' },
   { id: 'warn', label: 'WARN' },
   { id: 'error', label: 'ERR' },
@@ -22,7 +23,7 @@ const FILTER_OPTIONS: Array<{ id: LogFilter; label: string }> = [
 
 function matchesFilter(level: LogLevel, filter: LogFilter): boolean {
   if (filter === 'all') return true;
-  if (filter === 'info') return level === 'info' || level === 'ok' || level === 'system';
+  if (filter === 'info') return level === 'info' || level === 'system';
   return level === filter;
 }
 
@@ -50,12 +51,12 @@ export function LogConsole({
   }, [visibleLogs.length, lastVisibleLogId]);
 
   return (
-    <section className="console-pane" aria-label="打印日志控制台">
+    <section className="console-pane" aria-label="输出与日志控制台">
       <div className="pane-header">
         <div className="pane-tabs" style={{ gap: 10 }}>
           <span className="pane-tab active" style={{ cursor: 'default' }}>
             <Terminal size={14} />
-            <span>打印日志控制台</span>
+            <span>输出与日志控制台</span>
             <span className="count-badge">{logs.length}</span>
           </span>
 
@@ -106,7 +107,7 @@ export function LogConsole({
       <div className="console-body" ref={bodyRef}>
         {visibleLogs.length === 0 ? (
           <div className="console-empty">
-            点击顶部「▶ 运行」即可在纯前端浏览器沙箱中执行脚本并查看实时打印日志
+            点击顶部「▶ 运行」即可在纯前端浏览器沙箱中执行脚本并查看标准输出与设备日志
           </div>
         ) : (
           visibleLogs.map((entry) => (
@@ -124,7 +125,7 @@ export function LogConsole({
                 </span>
               )}
               <span className={`log-lvl ${entry.level}`}>
-                {entry.level.toUpperCase()}
+                {entry.level === 'debug' ? 'DBG' : entry.level.toUpperCase()}
               </span>
               <span className="log-msg">{entry.message}</span>
               {entry.blockId && (

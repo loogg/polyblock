@@ -9,7 +9,7 @@
 ## 1. 核心设计原则与标准包目录
 
 1. **一模块一扩展包 + 零代码内嵌**：
-   - 一个扩展包对应一个带真实外部模块接口（`imports` + `libs[]` 或 `sandboxMock`）的运行时/外设/库模块（如 `rt`、`virtual-board`、`clock-timer`、`crc16-modbus`），纯语言原语留在 Layer 0 核心。
+   - 一个扩展包对应一个带真实外部模块接口（`imports` + `libs[]` 或 `sandboxMock`）的运行时/外设/库模块（如 `rt`、`logger`、`virtual-board`、`clock-timer`、`crc16-modbus`），纯语言原语留在 Layer 0 核心。
    - **标准扩展包目录与 `.polyext.zip` 100% 同构**（无论位于 `src/packs/<id>/`、工程 `extensions/<id>/` 还是独立 `.polyext.zip`）：
      ```text
      <pack-id>/

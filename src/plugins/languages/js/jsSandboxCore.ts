@@ -11,6 +11,7 @@ export interface JsSandboxExecutionOptions {
   scheduler: WorkerRuntimeScheduler;
   session: WorkerDebugSession;
   postStdout: (line: string) => void;
+  emitLog?: (level: string, message: string) => void;
   emitScopedState: (packId: string | undefined, kind: string, value: unknown) => void;
   getScopedState: (packId: string | undefined, key: string) => unknown;
   emitCustomEvent: (eventName: string, args: unknown[]) => void;
@@ -47,6 +48,7 @@ export async function runJsInSandbox(
     scheduler,
     session,
     postStdout,
+    emitLog = (_level, message) => postStdout(message),
     emitScopedState,
     getScopedState,
     emitCustomEvent,
@@ -60,10 +62,10 @@ export async function runJsInSandbox(
       postStdout(args.map(formatConsoleArg).join(' '));
     },
     warn: (...args: unknown[]) => {
-      postStdout(`[WARN] ${args.map(formatConsoleArg).join(' ')}`);
+      postStdout(args.map(formatConsoleArg).join(' '));
     },
     error: (...args: unknown[]) => {
-      postStdout(`[ERROR] ${args.map(formatConsoleArg).join(' ')}`);
+      postStdout(args.map(formatConsoleArg).join(' '));
     },
   };
 
@@ -100,6 +102,8 @@ export async function runJsInSandbox(
     final_snap: (varsJson: string) => {
       session.setFinalVars(varsJson);
     },
+    log: (level: unknown, message: unknown) =>
+      emitLog(String(level ?? 'info'), formatConsoleArg(message)),
     sim_set: (kind: string, value: unknown) =>
       emitScopedState(packId, kind, value),
     sim_set_scoped: (explicitPackId: string, kind: string, value: unknown) =>

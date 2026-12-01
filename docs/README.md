@@ -9,7 +9,7 @@
 | 文档 | 内容说明 |
 | --- | --- |
 | [`system-architecture.md`](./architecture/system-architecture.md) | 当前生效的四层 + Layer 0.5 协作运行时架构全貌、工程拓扑与静态部署约束 |
-| [`roadmap.md`](./architecture/roadmap.md) | 近期业务演进优先级（扩展包向导、日志扩展包、真机下载回显）与按需架构演进计划（独立于日常红线） |
+| [`roadmap.md`](./architecture/roadmap.md) | 近期业务演进优先级（真机下发与只读日志回显、扩展包可视化向导、AI 白名单编排等）与按需架构演进计划（独立于日常红线） |
 
 ## 2. 领域开发规范（`docs/guidelines/`）
 

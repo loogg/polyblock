@@ -1,0 +1,215 @@
+{
+  "$schema": "../../../schemas/polyext.schema.json",
+  "format": "polyblock-extension",
+  "version": 1,
+  "id": "logger",
+  "name": "设备日志包 (logger)",
+  "packVersion": "1.0.0",
+  "iconLabel": "日志",
+  "color": "#0284c7",
+  "description": "对齐真机固件 logger 模块的标准设备日志扩展包，提供 dbg / info / warn / error 分级日志、模块标签日志与运行期输出级别过滤；浏览器沙箱通过独立 mock 对接宿主结构化日志通道（与纯 print 完全分离），真机导出自动剥离 mock 直接调用固件接口。",
+  "tags": [
+    "设备日志",
+    "分级调试"
+  ],
+  "imports": {
+    "lua": [
+      "local logger = require(\"logger\")"
+    ],
+    "python": [
+      "import logger"
+    ],
+    "js": [
+      "const logger = require(\"logger\");"
+    ]
+  },
+  "sections": [
+    {
+      "id": "main",
+      "label": "日志",
+      "description": "与真机固件 1:1 对齐的 logger 分级日志、模块标签与输出级别控制积木",
+      "visible": true,
+      "categoryTarget": "own",
+      "toolboxOrder": 25,
+      "color": "#0284c7",
+      "blocks": [
+        {
+          "type": "ext_logger_log",
+          "kind": "statement",
+          "message0": "日志 %1 %2",
+          "args0": [
+            {
+              "type": "field_dropdown",
+              "name": "LEVEL",
+              "options": [
+                [
+                  "DBG",
+                  "dbg"
+                ],
+                [
+                  "INFO",
+                  "info"
+                ],
+                [
+                  "WARN",
+                  "warn"
+                ],
+                [
+                  "ERROR",
+                  "error"
+                ]
+              ]
+            },
+            {
+              "type": "input_value",
+              "name": "MESSAGE"
+            }
+          ],
+          "inputsInline": true,
+          "fields": {
+            "LEVEL": "info"
+          },
+          "shadows": {
+            "MESSAGE": {
+              "type": "text",
+              "value": "状态正常"
+            }
+          },
+          "tooltip": "按分级输出设备日志（导出为 logger.dbg / logger.info / logger.warn / logger.error）。",
+          "keywords": "日志 log logger dbg debug info warn error 分级 调试 设备",
+          "code": {
+            "lua": {
+              "template": "logger.{{LEVEL}}({{MESSAGE}})"
+            },
+            "python": {
+              "template": "logger.{{LEVEL}}({{MESSAGE}})"
+            },
+            "js": {
+              "template": "logger.{{LEVEL}}({{MESSAGE}});"
+            }
+          }
+        },
+        {
+          "type": "ext_logger_tag",
+          "kind": "statement",
+          "message0": "日志 %1 标签 %2 内容 %3",
+          "args0": [
+            {
+              "type": "field_dropdown",
+              "name": "LEVEL",
+              "options": [
+                [
+                  "DBG",
+                  "dbg"
+                ],
+                [
+                  "INFO",
+                  "info"
+                ],
+                [
+                  "WARN",
+                  "warn"
+                ],
+                [
+                  "ERROR",
+                  "error"
+                ]
+              ]
+            },
+            {
+              "type": "field_input",
+              "name": "TAG",
+              "text": "app"
+            },
+            {
+              "type": "input_value",
+              "name": "MESSAGE"
+            }
+          ],
+          "inputsInline": true,
+          "fields": {
+            "LEVEL": "info",
+            "TAG": "app"
+          },
+          "shadows": {
+            "MESSAGE": {
+              "type": "text",
+              "value": "初始化完成"
+            }
+          },
+          "tooltip": "输出带模块标签的分级设备日志（导出为 logger.tag(level, tag, msg)），便于多模块区分来源。",
+          "keywords": "日志 标签 模块 tag log logger dbg debug info warn error",
+          "code": {
+            "lua": {
+              "template": "logger.tag({{LEVEL:json}}, {{TAG:json}}, {{MESSAGE}})"
+            },
+            "python": {
+              "template": "logger.tag({{LEVEL:json}}, {{TAG:json}}, {{MESSAGE}})"
+            },
+            "js": {
+              "template": "logger.tag({{LEVEL:json}}, {{TAG:json}}, {{MESSAGE}});"
+            }
+          }
+        },
+        {
+          "type": "ext_logger_set_level",
+          "kind": "statement",
+          "message0": "设置日志输出级别 %1",
+          "args0": [
+            {
+              "type": "field_dropdown",
+              "name": "LEVEL",
+              "options": [
+                [
+                  "DBG (全部)",
+                  "dbg"
+                ],
+                [
+                  "INFO (信息及以上)",
+                  "info"
+                ],
+                [
+                  "WARN (仅警告与错误)",
+                  "warn"
+                ],
+                [
+                  "ERROR (仅错误)",
+                  "error"
+                ],
+                [
+                  "OFF (关闭日志)",
+                  "off"
+                ]
+              ]
+            }
+          ],
+          "inputsInline": true,
+          "fields": {
+            "LEVEL": "info"
+          },
+          "tooltip": "设置当前句柄的最低日志输出级别（低于该级别的日志将被静默丢弃，导出为 logger.set_level(level)）。",
+          "keywords": "日志 级别 过滤 阈值 level set_level dbg debug info warn error off 关闭",
+          "code": {
+            "lua": {
+              "template": "logger.set_level({{LEVEL:json}})"
+            },
+            "python": {
+              "template": "logger.set_level({{LEVEL:json}})"
+            },
+            "js": {
+              "template": "logger.set_level({{LEVEL:json}});"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "sandboxMock": {
+    "moduleName": "logger",
+    "files": {
+      "lua": "mock/logger.lua",
+      "python": "mock/logger.py",
+      "js": "mock/logger.js"
+    }
+  }
+}

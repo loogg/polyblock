@@ -24,12 +24,26 @@ import { WorkerDebugSession } from '../../workers/debugSession';
 import { runJsInSandbox } from '../../plugins/languages/js/jsSandboxCore';
 import { WorkerRuntimeScheduler } from '../../workers/runtimeScheduler';
 import type { ExtensionModuleSource } from '../extensions/types';
+import {
+  normalizeStructuredLogLevel,
+  type StructuredLogLevel,
+} from '../runners/logParser';
+
+interface StructuredLogItem {
+  level: StructuredLogLevel;
+  message: string;
+}
 
 const RT_TIMERS_CAP = 'rt.timers';
 
 function getRtPack() {
   extensionRegistry.ensureInitialized();
   return extensionRegistry.get('rt')!;
+}
+
+function getLoggerPack() {
+  extensionRegistry.ensureInitialized();
+  return extensionRegistry.get('logger')!;
 }
 
 function getVirtualBoardPack() {
@@ -60,10 +74,12 @@ async function runJsDebugInSandbox(
   opts: HarnessOptions = {},
 ): Promise<{
   logs: string[];
+  structuredLogs: StructuredLogItem[];
   scheduler: WorkerRuntimeScheduler;
   simState: Record<string, unknown>;
 }> {
   const logs: string[] = [];
+  const structuredLogs: StructuredLogItem[] = [];
   const simState: Record<string, unknown> = { 'virtual-board::temp': 28 };
   const scheduler = new WorkerRuntimeScheduler({
     runId: 'test-js',
@@ -92,9 +108,13 @@ async function runJsDebugInSandbox(
 
   const mockModules: ExtensionModuleSource[] = [];
   const rtPack = getRtPack();
+  const loggerPack = getLoggerPack();
   const vbPack = getVirtualBoardPack();
   if (rtPack.sandboxMock) {
     mockModules.push({ ...rtPack.sandboxMock, packId: rtPack.id });
+  }
+  if (loggerPack.sandboxMock) {
+    mockModules.push({ ...loggerPack.sandboxMock, packId: loggerPack.id });
   }
   if (vbPack.sandboxMock) {
     mockModules.push({ ...vbPack.sandboxMock, packId: vbPack.id });
@@ -116,6 +136,12 @@ async function runJsDebugInSandbox(
     scheduler,
     session,
     postStdout: (line) => logs.push(line),
+    emitLog: (level, message) => {
+      structuredLogs.push({
+        level: normalizeStructuredLogLevel(level),
+        message,
+      });
+    },
     emitScopedState: (packId, kind, value) => {
       const qualified = packId ? `${packId}::${kind}` : kind;
       simState[qualified] = value;
@@ -129,14 +155,19 @@ async function runJsDebugInSandbox(
     },
   });
 
-  return { logs, scheduler, simState };
+  return { logs, structuredLogs, scheduler, simState };
 }
 
 async function runLuaDebugInWasmoon(
   luaDebug: string,
   opts: HarnessOptions = {},
-): Promise<{ logs: string[]; scheduler: WorkerRuntimeScheduler }> {
+): Promise<{
+  logs: string[];
+  structuredLogs: StructuredLogItem[];
+  scheduler: WorkerRuntimeScheduler;
+}> {
   const logs: string[] = [];
+  const structuredLogs: StructuredLogItem[] = [];
   const luaFactory = new LuaFactory();
   const lua = await luaFactory.createEngine({ openStandardLibs: true });
   const scheduler = new WorkerRuntimeScheduler({
@@ -168,6 +199,12 @@ async function runLuaDebugInWasmoon(
     lua.global.set('__poly_print', (...args: unknown[]) =>
       logs.push(args.map(String).join(' ')),
     );
+    lua.global.set('__poly_log', (level: unknown, message: unknown) => {
+      structuredLogs.push({
+        level: normalizeStructuredLogLevel(level),
+        message: String(message ?? ''),
+      });
+    });
     lua.global.set('__poly_step', (bid: string, vars: string) =>
       session.onStep(String(bid), vars, false),
     );
@@ -288,6 +325,15 @@ async function runLuaDebugInWasmoon(
       end
     `);
 
+    const loggerLuaSrc = getLoggerPack().sandboxMock!.sources.lua!;
+    await lua.doString(`
+      package.preload["logger"] = function()
+        local chunk, err = load(${JSON.stringify(loggerLuaSrc)}, "@logger")
+        if not chunk then error(err) end
+        return chunk()
+      end
+    `);
+
     for (const mod of opts.preloadModules ?? []) {
       if (!mod.luaSource) continue;
       await lua.doString(`
@@ -301,7 +347,7 @@ async function runLuaDebugInWasmoon(
 
     opts.onReady?.(scheduler);
     await lua.doString(luaDebug);
-    return { logs, scheduler };
+    return { logs, structuredLogs, scheduler };
   } finally {
     lua.global.close();
   }
@@ -310,6 +356,7 @@ async function runLuaDebugInWasmoon(
 let sharedMpPromise: Promise<Awaited<ReturnType<typeof loadMicroPython>>> | null =
   null;
 let activePyLogs: string[] = [];
+let activePyStructuredLogs: StructuredLogItem[] = [];
 let activePyScheduler: WorkerRuntimeScheduler | null = null;
 let activePySession: WorkerDebugSession | null = null;
 let mountedTestModules: string[] = [];
@@ -330,6 +377,12 @@ async function getSharedTestMicroPython() {
             ? activePySession.onStep(String(bid), vars, true)
             : Promise.resolve(),
         final_snap: (vars: string) => activePySession?.setFinalVars(vars),
+        log: (level: unknown, message: unknown) => {
+          activePyStructuredLogs.push({
+            level: normalizeStructuredLogLevel(level),
+            message: message === undefined || message === null ? '' : String(message),
+          });
+        },
         sim_set: () => {},
         sim_get: (k: unknown) => (k === 'temp' ? 28 : false),
         now_ms: () => performance.now(),
@@ -383,8 +436,13 @@ async function getSharedTestMicroPython() {
 async function runPyDebugInMicroPython(
   pyDebug: string,
   opts: HarnessOptions = {},
-): Promise<{ logs: string[]; scheduler: WorkerRuntimeScheduler }> {
+): Promise<{
+  logs: string[];
+  structuredLogs: StructuredLogItem[];
+  scheduler: WorkerRuntimeScheduler;
+}> {
   const logs: string[] = [];
+  const structuredLogs: StructuredLogItem[] = [];
   const scheduler = new WorkerRuntimeScheduler({
     runId: 'test-py',
     timerCount: 8,
@@ -411,6 +469,7 @@ async function runPyDebugInMicroPython(
   );
   const mp = await getSharedTestMicroPython();
   activePyLogs = logs;
+  activePyStructuredLogs = structuredLogs;
   activePyScheduler = scheduler;
   activePySession = session;
 
@@ -456,6 +515,18 @@ class _Rt:
   def is_expired(self, s, t): return _poly.rt_is_expired(s, t)
 sys.modules["rt"] = _Rt()
 `);
+  const loggerPySrc = getLoggerPack().sandboxMock!.sources.python!;
+  mountedTestModules.push('logger');
+  mp.runPython(`
+import sys
+_lns = {}
+exec(${JSON.stringify(loggerPySrc)}, _lns)
+class _LoggerMod: pass
+_lm = _LoggerMod()
+for _k, _v in _lns.items():
+  if not _k.startswith("__"): setattr(_lm, _k, _v)
+sys.modules["logger"] = _lm
+`);
   for (const mod of opts.preloadModules ?? []) {
     if (!mod.pythonSource) continue;
     mountedTestModules.push(mod.name);
@@ -482,7 +553,7 @@ sys.modules[${JSON.stringify(mod.name)}] = _m
   } finally {
     scheduler.requestGracefulStop();
   }
-  return { logs, scheduler };
+  return { logs, structuredLogs, scheduler };
 }
 
 describe('Real WASM Runtime Integration (Lua 5.4 & MicroPython + Coroutine Scheme A)', () => {
@@ -504,6 +575,7 @@ describe('Real WASM Runtime Integration (Lua 5.4 & MicroPython + Coroutine Schem
     // 1. Real Wasmoon Lua 5.4 at 48°C -> triggers >35°C red lamp alarm
     const luaEvents: Array<{ kind: string; value: unknown }> = [];
     const luaLogs: string[] = [];
+    const luaStructuredLogs: StructuredLogItem[] = [];
     const factory = new LuaFactory();
     const lua = await factory.createEngine({ openStandardLibs: true });
     try {
@@ -513,13 +585,25 @@ describe('Real WASM Runtime Integration (Lua 5.4 & MicroPython + Coroutine Schem
       const getLua = (key: string) => (key === 'temp' ? 48 : false);
       lua.global.set('__poly_sim_set', emitLua);
       lua.global.set('__poly_sim_get', getLua);
+      lua.global.set('__poly_log', (level: unknown, message: unknown) => {
+        luaStructuredLogs.push({
+          level: normalizeStructuredLogLevel(level),
+          message: String(message ?? ''),
+        });
+      });
       lua.global.set('print', (...args: unknown[]) => {
         luaLogs.push(args.map(String).join(' '));
       });
       const src = JSON.stringify(getVirtualBoardPack().sandboxMock!.sources.lua!);
+      const loggerSrc = JSON.stringify(getLoggerPack().sandboxMock!.sources.lua!);
       await lua.doString(`
         package.preload["board"] = function()
           local chunk, err = load(${src}, "@board")
+          if not chunk then error(err) end
+          return chunk()
+        end
+        package.preload["logger"] = function()
+          local chunk, err = load(${loggerSrc}, "@logger")
           if not chunk then error(err) end
           return chunk()
         end
@@ -537,11 +621,16 @@ describe('Real WASM Runtime Integration (Lua 5.4 & MicroPython + Coroutine Schem
       kind: 'oled:append',
       value: 'ALARM: TEMP > 35C!',
     });
-    expect(luaLogs.some((l) => l.includes('高温告警'))).toBe(true);
+    expect(luaLogs.some((l) => l.includes('当前板载温度'))).toBe(true);
+    expect(luaStructuredLogs).toContainEqual({
+      level: 'warn',
+      message: '高温告警！已点亮板载三色灯（红）',
+    });
 
     // 2. Real MicroPython WASM at 28°C (normal green) and 48°C (alarm red)
     const pyEvents: Array<{ kind: string; value: unknown }> = [];
     const pyLogs: string[] = [];
+    const pyStructuredLogs: StructuredLogItem[] = [];
     let mockTemp = 28;
     const mp = await loadMicroPython({
       stdout: (line) => pyLogs.push(line),
@@ -550,6 +639,12 @@ describe('Real WASM Runtime Integration (Lua 5.4 & MicroPython + Coroutine Schem
       pyEvents.push({ kind: String(kind), value });
     const getPy = (key: string) => (key === 'temp' ? mockTemp : false);
     mp.registerJsModule('_poly', {
+      log: (level: unknown, message: unknown) => {
+        pyStructuredLogs.push({
+          level: normalizeStructuredLogLevel(level),
+          message: String(message ?? ''),
+        });
+      },
       sim_set: emitPy,
       sim_get: getPy,
       now_ms: () => performance.now(),
@@ -563,6 +658,13 @@ _m = _M()
 for _k, _v in _ns.items():
   if not _k.startswith("__"): setattr(_m, _k, _v)
 sys.modules["board"] = _m
+_lns = {}
+exec(${JSON.stringify(getLoggerPack().sandboxMock!.sources.python!)}, _lns)
+class _LM: pass
+_lm = _LM()
+for _k, _v in _lns.items():
+  if not _k.startswith("__"): setattr(_lm, _k, _v)
+sys.modules["logger"] = _lm
 `);
 
     expect(pyCode).toContain('async def on_start():');
@@ -573,8 +675,13 @@ sys.modules["board"] = _m
       kind: 'oled:append',
       value: 'TEMP NORMAL (OK)',
     });
+    expect(pyStructuredLogs).toContainEqual({
+      level: 'debug',
+      message: '温度正常，绿灯待机中',
+    });
 
     pyEvents.length = 0;
+    pyStructuredLogs.length = 0;
     mockTemp = 48;
     await mp.runPythonAsync(`${pyCode}\nif 'on_start' in globals(): await on_start()\n`);
     expect(pyEvents).toContainEqual({ kind: 'led', value: true });
@@ -582,6 +689,10 @@ sys.modules["board"] = _m
     expect(pyEvents).toContainEqual({
       kind: 'oled:append',
       value: 'ALARM: TEMP > 35C!',
+    });
+    expect(pyStructuredLogs).toContainEqual({
+      level: 'warn',
+      message: '高温告警！已点亮板载三色灯（红）',
     });
   });
 
@@ -601,19 +712,29 @@ sys.modules["board"] = _m
     ws.dispose();
     setActiveChannelPoolConfig(RT_TIMERS_CAP, { count: 8, aliases: {} });
 
-    const { logs: luaLogs } = await runLuaDebugInWasmoon(luaDebug);
+    const { logs: luaLogs, structuredLogs: luaStructured } =
+      await runLuaDebugInWasmoon(luaDebug);
     expect(luaLogs.some((l) => l.includes('T0 运行中 = true'))).toBe(true);
     expect(luaLogs.some((l) => l.includes('T0 触发次数 = 1'))).toBe(true);
     expect(luaLogs.some((l) => l.includes('T0 触发次数 = 2'))).toBe(true);
     expect(luaLogs.some((l) => l.includes('T0 触发次数 = 3'))).toBe(true);
-    expect(luaLogs.some((l) => l.includes('3 次定时任务全部完成'))).toBe(true);
+    expect(
+      luaStructured.some(
+        (l) => l.level === 'info' && l.message.includes('3 次定时任务全部完成'),
+      ),
+    ).toBe(true);
 
-    const { logs: pyLogs } = await runPyDebugInMicroPython(pyDebug);
+    const { logs: pyLogs, structuredLogs: pyStructured } =
+      await runPyDebugInMicroPython(pyDebug);
     expect(pyLogs.some((l) => l.includes('T0 运行中 = True'))).toBe(true);
     expect(pyLogs.some((l) => l.includes('T0 触发次数 = 1'))).toBe(true);
     expect(pyLogs.some((l) => l.includes('T0 触发次数 = 2'))).toBe(true);
     expect(pyLogs.some((l) => l.includes('T0 触发次数 = 3'))).toBe(true);
-    expect(pyLogs.some((l) => l.includes('3 次定时任务全部完成'))).toBe(true);
+    expect(
+      pyStructured.some(
+        (l) => l.level === 'info' && l.message.includes('3 次定时任务全部完成'),
+      ),
+    ).toBe(true);
   });
 
   it('runs infinite on_start coroutine WITH sleep_ms concurrently with on_run, on_timer, and on_button in BOTH Lua 5.4 & MicroPython', async () => {
@@ -1115,7 +1236,7 @@ sys.modules["board"] = _m
     setActiveChannelPoolConfig(RT_TIMERS_CAP, { count: 8, aliases: {} });
 
     // 1. Real Wasmoon Lua 5.4: main.lua & timers.lua (moduleDebugCode!) share `shared.lua` AND central router dispatches on_timer_0/1!
-    const { logs } = await runLuaDebugInWasmoon(mainDebugLua, {
+    const { logs, structuredLogs } = await runLuaDebugInWasmoon(mainDebugLua, {
       preloadModules: [
         { name: 'board', luaSource: getVirtualBoardPack().sandboxMock!.sources.lua },
         { name: sharedLuaMod.moduleName, luaSource: sharedLuaMod.debugSource },
@@ -1128,26 +1249,47 @@ sys.modules["board"] = _m
       },
     });
 
-    expect(logs.some((l) => l.includes('已加载 timers.lua'))).toBe(true);
-    expect(logs.some((l) => l.includes('按键 A 按下'))).toBe(true);
+    expect(
+      structuredLogs.some(
+        (l) => l.level === 'info' && l.message.includes('已加载 timers.lua'),
+      ),
+    ).toBe(true);
+    expect(
+      structuredLogs.some(
+        (l) => l.level === 'warn' && l.message.includes('按键 A 按下'),
+      ),
+    ).toBe(true);
     expect(logs.some((l) => l.includes('T1 告警触发次数 = 1'))).toBe(true);
-    expect(logs.some((l) => l.includes('on_stop 已安全关闭 LED 与三色灯'))).toBe(true);
+    expect(
+      structuredLogs.some(
+        (l) => l.level === 'info' && l.message.includes('on_stop 已安全关闭 LED 与三色灯'),
+      ),
+    ).toBe(true);
 
     // 2. Real MicroPython WASM: main.py & timers.py (moduleDebugCode!) share `shared.py` state AND main.py central router dispatches timers.py!
-    const { logs: pyLogs } = await runPyDebugInMicroPython(mainDebugPy, {
-      preloadModules: [
-        { name: 'board', pythonSource: getVirtualBoardPack().sandboxMock!.sources.python },
-        { name: sharedPyMod.moduleName, pythonSource: sharedPyMod.debugSource, lazyVfs: true },
-        { name: 'timers', pythonSource: timersModDebugPy, lazyVfs: true },
-      ],
-      onReady: (sched) => {
-        setTimeout(() => sched.enqueueEvent('on_button', ['A', true]), 80);
-        setTimeout(() => sched.requestGracefulStop(), 650);
-      },
-    });
-    expect(pyLogs.some((l) => l.includes('按键 A 按下'))).toBe(true);
+    const { logs: pyLogs, structuredLogs: pyStructuredLogs } =
+      await runPyDebugInMicroPython(mainDebugPy, {
+        preloadModules: [
+          { name: 'board', pythonSource: getVirtualBoardPack().sandboxMock!.sources.python },
+          { name: sharedPyMod.moduleName, pythonSource: sharedPyMod.debugSource, lazyVfs: true },
+          { name: 'timers', pythonSource: timersModDebugPy, lazyVfs: true },
+        ],
+        onReady: (sched) => {
+          setTimeout(() => sched.enqueueEvent('on_button', ['A', true]), 80);
+          setTimeout(() => sched.requestGracefulStop(), 650);
+        },
+      });
+    expect(
+      pyStructuredLogs.some(
+        (l) => l.level === 'warn' && l.message.includes('按键 A 按下'),
+      ),
+    ).toBe(true);
     expect(pyLogs.some((l) => l.includes('T1 告警触发次数 = 1'))).toBe(true);
-    expect(pyLogs.some((l) => l.includes('on_stop 已安全关闭 LED 与三色灯'))).toBe(true);
+    expect(
+      pyStructuredLogs.some(
+        (l) => l.level === 'info' && l.message.includes('on_stop 已安全关闭 LED 与三色灯'),
+      ),
+    ).toBe(true);
 
     // 3. Prove TRUE cross-file state synchronization in BOTH Lua 5.4 & MicroPython via `shared.lua` / `shared.py`:
     //    main sets `shared.ticks = 100` in on_start() -> timers increments `shared.ticks` to 101 -> main reads 101 in on_stop()!
@@ -2579,13 +2721,20 @@ sys.modules["board"] = _m
       sharedFunctions: oneshotHandle.sharedFunctions ?? [],
     });
     oneshotWs.dispose();
-    const { logs: oneshotLogs } = await runJsDebugInSandbox(oneshotJs.debugCode, {
-      stepDelayMs: 0,
-      onReady: (sched) => {
-        setTimeout(() => sched.requestGracefulStop(), 900);
+    const { structuredLogs: oneshotStructured } = await runJsDebugInSandbox(
+      oneshotJs.debugCode,
+      {
+        stepDelayMs: 0,
+        onReady: (sched) => {
+          setTimeout(() => sched.requestGracefulStop(), 900);
+        },
       },
-    });
-    expect(oneshotLogs.some((l) => l.includes('[INFO]') || l.includes('[OK]'))).toBe(true);
+    );
+    expect(
+      oneshotStructured.some(
+        (l) => l.level === 'info' && l.message.includes('3 次定时任务全部完成'),
+      ),
+    ).toBe(true);
 
     // 2b. board_vm split handle: main.js requires timers.js + shared.js, dispatches T0 & T1, pauses on companion breakpoint!
     const boardMeta = buildHandleScriptsMeta(boardHandle);
@@ -2838,5 +2987,166 @@ sys.modules["board"] = _m
     richWs.dispose();
     const { logs: richLogs } = await runJsDebugInSandbox(richJs.debugCode);
     expect(richLogs).toEqual(['X-b-X', 'fast', 'true']);
+  });
+
+  it('executes declarative logger pack via dedicated host LOG channel strictly separated from pure STDOUT print across Lua 5.4, MicroPython, and JavaScript', async () => {
+    const loggerWsJson: Record<string, unknown> = {
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'poly_on_start',
+            id: 'lg_start',
+            inputs: {
+              BODY: {
+                block: {
+                  type: 'poly_print',
+                  id: 'lg_raw_print',
+                  inputs: {
+                    VALUE: {
+                      block: {
+                        type: 'text',
+                        id: 'lg_raw_t',
+                        fields: { TEXT: '[ERROR] raw print stays pure print' },
+                      },
+                    },
+                  },
+                  next: {
+                    block: {
+                      type: 'ext_logger_log',
+                      id: 'lg_dbg_1',
+                      fields: { LEVEL: 'dbg' },
+                      inputs: {
+                        MESSAGE: { block: { type: 'text', id: 'lg_t1', fields: { TEXT: 'boot trace' } } },
+                      },
+                      next: {
+                        block: {
+                          type: 'ext_logger_tag',
+                          id: 'lg_tag_1',
+                          fields: { LEVEL: 'info', TAG: 'motor' },
+                          inputs: {
+                            MESSAGE: { block: { type: 'text', id: 'lg_t2', fields: { TEXT: 'ready' } } },
+                          },
+                          next: {
+                            block: {
+                              type: 'ext_logger_set_level',
+                              id: 'lg_lvl_warn',
+                              fields: { LEVEL: 'warn' },
+                              next: {
+                                block: {
+                                  type: 'ext_logger_log',
+                                  id: 'lg_dbg_drop',
+                                  fields: { LEVEL: 'dbg' },
+                                  inputs: {
+                                    MESSAGE: { block: { type: 'text', id: 'lg_t3', fields: { TEXT: 'dropped dbg' } } },
+                                  },
+                                  next: {
+                                    block: {
+                                      type: 'ext_logger_log',
+                                      id: 'lg_info_drop',
+                                      fields: { LEVEL: 'info' },
+                                      inputs: {
+                                        MESSAGE: { block: { type: 'text', id: 'lg_t4', fields: { TEXT: 'dropped info' } } },
+                                      },
+                                      next: {
+                                        block: {
+                                          type: 'ext_logger_log',
+                                          id: 'lg_warn_keep',
+                                          fields: { LEVEL: 'warn' },
+                                          inputs: {
+                                            MESSAGE: { block: { type: 'text', id: 'lg_t5', fields: { TEXT: 'high temp' } } },
+                                          },
+                                          next: {
+                                            block: {
+                                              type: 'ext_logger_tag',
+                                              id: 'lg_err_keep',
+                                              fields: { LEVEL: 'error', TAG: 'estop' },
+                                              inputs: {
+                                                MESSAGE: { block: { type: 'text', id: 'lg_t6', fields: { TEXT: 'halt' } } },
+                                              },
+                                              next: {
+                                                block: {
+                                                  type: 'ext_logger_set_level',
+                                                  id: 'lg_lvl_off',
+                                                  fields: { LEVEL: 'off' },
+                                                  next: {
+                                                    block: {
+                                                      type: 'ext_logger_log',
+                                                      id: 'lg_err_drop',
+                                                      fields: { LEVEL: 'error' },
+                                                      inputs: {
+                                                        MESSAGE: { block: { type: 'text', id: 'lg_t7', fields: { TEXT: 'muted error' } } },
+                                                      },
+                                                    },
+                                                  },
+                                                },
+                                              },
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const ws = new Blockly.Workspace();
+    Blockly.serialization.workspaces.load(loggerWsJson, ws);
+    const luaRes = backendRegistry.get('lua').generate(ws, { enabledCapabilities: ['logger'] });
+    const pyRes = backendRegistry.get('python').generate(ws, { enabledCapabilities: ['logger'] });
+    const jsRes = backendRegistry.get('js').generate(ws, { enabledCapabilities: ['logger'] });
+    ws.dispose();
+
+    // Verify clean deduplicated imports & real device API code across all 3 languages
+    expect(luaRes.code.match(/require\("logger"\)/g)?.length).toBe(1);
+    expect(luaRes.code).toContain('logger.dbg(');
+    expect(luaRes.code).toContain('logger.tag("info", "motor",');
+    expect(luaRes.code).toContain('logger.set_level("warn")');
+    expect(luaRes.code).toContain('logger.warn(');
+    expect(luaRes.code).toContain('logger.tag("error", "estop",');
+    expect(luaRes.diagnostics).toEqual([]);
+
+    expect(pyRes.code.match(/^import logger$/gm)?.length).toBe(1);
+    expect(pyRes.code).toContain('logger.dbg(');
+    expect(pyRes.code).toContain('logger.set_level("warn")');
+    expect(pyRes.diagnostics).toEqual([]);
+
+    expect(jsRes.code.match(/require\("logger"\)/g)?.length).toBe(1);
+    expect(jsRes.code).toContain('logger.dbg(');
+    expect(jsRes.code).toContain('logger.set_level("warn");');
+    expect(jsRes.diagnostics).toEqual([]);
+
+    const expectedStdout = ['[ERROR] raw print stays pure print'];
+    const expectedStructured: StructuredLogItem[] = [
+      { level: 'debug', message: 'boot trace' },
+      { level: 'info', message: '[motor] ready' },
+      { level: 'warn', message: 'high temp' },
+      { level: 'error', message: '[estop] halt' },
+    ];
+
+    const luaRun = await runLuaDebugInWasmoon(luaRes.debugCode);
+    expect(luaRun.logs).toEqual(expectedStdout);
+    expect(luaRun.structuredLogs).toEqual(expectedStructured);
+
+    const pyRun = await runPyDebugInMicroPython(pyRes.debugCode);
+    expect(pyRun.logs).toEqual(expectedStdout);
+    expect(pyRun.structuredLogs).toEqual(expectedStructured);
+
+    const jsRun = await runJsDebugInSandbox(jsRes.debugCode);
+    expect(jsRun.logs).toEqual(expectedStdout);
+    expect(jsRun.structuredLogs).toEqual(expectedStructured);
   });
 });

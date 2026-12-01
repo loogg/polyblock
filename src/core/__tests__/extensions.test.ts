@@ -112,6 +112,32 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       'poly_comment',
     ]);
 
+    const purePrintBlocks =
+      pureCats.find((c) => c.id === 'print')?.blocks.map((b) => b.type) ?? [];
+    expect(purePrintBlocks).toEqual(['poly_print', 'poly_print_kv']);
+    expect(pureCats.some((c) => c.id === 'ext_logger')).toBe(false);
+
+    const loggerCats = getOrderedToolboxCategories(['logger']);
+    // Core print stays 100% pure print; logger gets its own standalone category (#25) between print (#20) and control (#30)
+    expect(
+      loggerCats.find((c) => c.id === 'print')?.blocks.map((b) => b.type),
+    ).toEqual(['poly_print', 'poly_print_kv']);
+    const loggerCat = loggerCats.find((c) => c.id === 'ext_logger');
+    expect(loggerCat?.label).toBe('日志');
+    expect(loggerCat?.order).toBe(25);
+    expect(loggerCat?.blocks.map((b) => b.type)).toEqual([
+      'ext_logger_log',
+      'ext_logger_tag',
+      'ext_logger_set_level',
+    ]);
+    const loggerCatIds = loggerCats.map((c) => c.id);
+    expect(loggerCatIds.indexOf('print')).toBeLessThan(
+      loggerCatIds.indexOf('ext_logger'),
+    );
+    expect(loggerCatIds.indexOf('ext_logger')).toBeLessThan(
+      loggerCatIds.indexOf('control'),
+    );
+
     const rtCats = getOrderedToolboxCategories([RT_PACK_ID]);
     const timersCat = rtCats.find((c) => c.id === 'ext_rt_timers');
     expect(timersCat).toBeDefined();
@@ -181,16 +207,17 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
     }
   });
 
-  it('registers all 3 default pure-module packs (with multi-section rt), derives badges, and sorts toolbox categories by numeric toolboxOrder', () => {
+  it('registers all 4 default pure-module packs (rt, logger, virtual-board, clock-timer), derives badges, and sorts toolbox categories by numeric toolboxOrder', () => {
     const all = extensionRegistry.listAll();
     expect(all.map((p) => p.id)).toEqual(
       expect.arrayContaining([
         'rt',
+        'logger',
         'virtual-board',
         'clock-timer',
       ]),
     );
-    expect(DEFAULT_EXTENSION_PACKS).toHaveLength(3);
+    expect(DEFAULT_EXTENSION_PACKS).toHaveLength(4);
     expect(resolvePackSections(getRtPack()).map((s) => s.capId)).toEqual([
       RT_LIFECYCLE_ID,
       RT_TIMERS_ID,
@@ -338,9 +365,9 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       expect('localExtensions' in pureJson).toBe(false);
       expect('localTargetProfile' in pureJson).toBe(false);
 
-      // Self-contained .polyblock.zip snapshots ALL referenced packs (incl. modified virtual-board + clock-timer) + board
+      // Self-contained .polyblock.zip snapshots ALL referenced packs (incl. modified virtual-board + logger + clock-timer) + board
       const archive = buildProjectArchiveBundle(vbProj, extensionRegistry.listAll());
-      expect(archive.includedPackIds).toEqual(['clock-timer', 'virtual-board']);
+      expect(archive.includedPackIds).toEqual(['clock-timer', 'logger', 'virtual-board']);
       expect(archive.includedBoardId).toBe('virtual-board-basic');
       const reimported = await parseImportedProjectArchive(
         archive.zipBytes,
@@ -349,7 +376,7 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       );
       expect(
         reimported.project.localExtensions?.map((p) => `${p.id}@${p.packVersion}`),
-      ).toEqual(['clock-timer@1.0.0', 'virtual-board@2.5.0']);
+      ).toEqual(['clock-timer@1.0.0', 'logger@1.0.0', 'virtual-board@2.5.0']);
       expect(reimported.lockedBoardName).toBeTruthy();
 
       // Equal rights: removing a default pack succeeds and resetToDefaults() restores it cleanly
@@ -2202,9 +2229,9 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       const src = fs.readFileSync(filePath, 'utf8');
       expect(
         src,
-        `${filePath} must not introduce privileged isBuiltin / listBySource / hardcoded default pack or board ID constants`,
+        `${filePath} must not introduce privileged isBuiltin / listBySource / hardcoded default pack or board ID constants, legacy poly_log, or stdout log-prefix sniffing`,
       ).not.toMatch(
-        /\b(isBuiltin|listBySource|RT_PACK|VIRTUAL_BOARD_PACK|CLOCK_TIMER_PACK|CAP_RT|CAP_RT_LIFECYCLE|CAP_RT_TIMERS|CAP_RT_TICK|CAP_VIRTUAL_BOARD)\b|['"]generic-script['"]/,
+        /\b(isBuiltin|listBySource|RT_PACK|LOGGER_PACK|VIRTUAL_BOARD_PACK|CLOCK_TIMER_PACK|CAP_RT|CAP_RT_LIFECYCLE|CAP_RT_TIMERS|CAP_RT_TICK|CAP_LOGGER|CAP_VIRTUAL_BOARD|poly_log|parseStdoutLine|LEVEL_PREFIX_RE)\b|['"]generic-script['"]/,
       );
       expect(
         src,

@@ -1,6 +1,7 @@
 {
   "order": [
     "rt",
+    "logger",
     "virtual-board",
     "clock-timer"
   ],

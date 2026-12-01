@@ -12,6 +12,7 @@ self.onmessage = (event: MessageEvent<WorkerControlMessage>) => {
       runId,
       session,
       scheduler,
+      emitLog,
       emitScopedState,
       getScopedState,
       emitCustomEvent,
@@ -28,6 +29,7 @@ self.onmessage = (event: MessageEvent<WorkerControlMessage>) => {
             line,
           });
         },
+        emitLog,
         emitScopedState,
         getScopedState,
         emitCustomEvent,

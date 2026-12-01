@@ -863,4 +863,23 @@ exports.reset = () => {
       }),
     ).toEqual(['pkg.foo', 'pkg.bar', 'baz']);
   });
+
+  it('strips logger sandboxMock strictly from target device deployment bundles across Lua, Python, and JavaScript', () => {
+    for (const lang of ['lua', 'python', 'js'] as const) {
+      const proj = instantiateProjectFromTemplate('event_timer_demo');
+      proj.language = lang;
+      const ext = backendRegistry.get(lang).extension;
+      const bundle = buildSingleHandleTargetBundle(proj, proj.handles[0]);
+      const paths = bundle.entries.map((e) => e.path);
+
+      expect(paths).not.toContain(`logger.${ext}`);
+      expect(paths).not.toContain(`board.${ext}`);
+      expect(paths).not.toContain(`rt.${ext}`);
+
+      const mainEntry = bundle.entries.find((e) => e.path === `main.${ext}`)!;
+      expect(mainEntry.content).toContain('logger.info(');
+      expect(mainEntry.content).toContain('logger.warn(');
+      expect(mainEntry.content).not.toContain('print("[INFO]');
+    }
+  });
 });

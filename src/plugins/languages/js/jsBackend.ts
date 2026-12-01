@@ -578,12 +578,6 @@ export function registerJsBlockGenerators(): void {
     return `console.log(${value});\n`;
   };
 
-  javascriptGenerator.forBlock['poly_log'] = (block, generator) => {
-    const level = block.getFieldValue('LEVEL') || 'INFO';
-    const msg = generator.valueToCode(block, 'MESSAGE', Order.NONE) || '""';
-    return `console.log("[${level}] " + String(${msg}));\n`;
-  };
-
   javascriptGenerator.forBlock['poly_print_kv'] = (block, generator) => {
     const rawLabel = block.getFieldValue('LABEL') || 'value';
     const label = JSON.stringify(`${rawLabel} =`);

@@ -384,12 +384,6 @@ export function registerPythonBlockGenerators(): void {
     return `print(${value})\n`;
   };
 
-  pythonGenerator.forBlock['poly_log'] = (block, generator) => {
-    const level = block.getFieldValue('LEVEL') || 'INFO';
-    const msg = generator.valueToCode(block, 'MESSAGE', Order.NONE) || '""';
-    return `print("[${level}] " + str(${msg}))\n`;
-  };
-
   pythonGenerator.forBlock['poly_print_kv'] = (block, generator) => {
     const rawLabel = block.getFieldValue('LABEL') || 'value';
     const label = JSON.stringify(`${rawLabel} =`);

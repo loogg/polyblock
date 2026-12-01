@@ -88,6 +88,7 @@ describe('v3 Three-Tier Project -> Handle -> Script Store & Target Profiles', ()
     expect(mh.enabledCapabilities).toEqual(
       expect.arrayContaining([
         'rt',
+        'logger',
         'virtual-board',
         'clock-timer',
         'robot-drive',
@@ -117,7 +118,7 @@ describe('v3 Three-Tier Project -> Handle -> Script Store & Target Profiles', ()
       targetProfileRegistry.get('embedded-rt'),
     );
     expect(switched.targetProfileId).toBe('embedded-rt');
-    expect(switched.enabledCapabilities).toEqual(['rt']);
+    expect(switched.enabledCapabilities).toEqual(['rt', 'logger']);
     expect(switched.handles).toHaveLength(3);
 
     const updatedHandle = setHandleChannelPoolConfig(switched.handles[0], 'rt.timers', {
