@@ -2,9 +2,9 @@ import {
   AlertCircle,
   Blocks,
   CheckCircle2,
+  Cpu,
   Download,
   FileCode2,
-  Package,
   Sliders,
   X,
 } from 'lucide-react';
@@ -17,17 +17,19 @@ import { triggerExtensionPackDownload } from '../../hooks/fileDownload';
 import { useLanguagePluginsRevision } from '../../hooks/useLanguagePlugins';
 import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import { PackStudioBlocksTab } from './PackStudioBlocksTab';
+import { PackStudioHardwareTab } from './PackStudioHardwareTab';
 import { PackStudioMetaTab } from './PackStudioMetaTab';
 import { PackStudioScriptsTab } from './PackStudioScriptsTab';
 import {
   clonePackForStudio,
   createBlankPackDraft,
   deepClonePack,
-  summarizePreservedAdvancedFeatures,
+  renamePackIdWithSmartSyncResult,
+  sanitizeIdentifier,
   type PackStudioRequest,
 } from './packStudioTypes';
 
-type StudioTabId = 'meta' | 'blocks' | 'scripts';
+type StudioTabId = 'meta' | 'blocks' | 'scripts' | 'hardware';
 
 interface PackStudioModalProps {
   request: PackStudioRequest;
@@ -69,6 +71,11 @@ export function PackStudioModal({
     );
   });
 
+  /** Tracks the untouched auto-generated placeholder module name across keystrokes & empty clears in create mode. */
+  const trackedPlaceholderModRef = useRef<string>(
+    sanitizeIdentifier(draft.id.replace(/-/g, '_'), 'my_device'),
+  );
+
   useModalFocusTrap(modalRef, true);
 
   useEffect(() => {
@@ -78,6 +85,19 @@ export function PackStudioModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  const handleRenamePackId = (rawNextId: string) => {
+    setDraft((prev) => {
+      const res = renamePackIdWithSmartSyncResult(
+        prev,
+        rawNextId,
+        request.mode === 'create',
+        trackedPlaceholderModRef.current,
+      );
+      trackedPlaceholderModRef.current = res.nextPlaceholderMod;
+      return res.pack;
+    });
+  };
 
   const validation = useMemo<{
     ok: boolean;
@@ -104,17 +124,15 @@ export function PackStudioModal({
     }
   }, [draft, request.scope]);
 
-  const preservedNotes = useMemo(
-    () => summarizePreservedAdvancedFeatures(draft),
-    [draft],
-  );
-
   const totalBlocks = draft.sections.reduce(
     (acc, s) => acc + s.blocks.length,
     0,
   );
   const totalScripts =
     (draft.sandboxMock ? 1 : 0) + (draft.libs?.length ?? 0);
+  const totalHardware =
+    (draft.simWidgets?.length ?? 0) +
+    draft.sections.reduce((acc, s) => acc + (s.handleConfigs?.length ?? 0), 0);
   const hasExternalScripts = packHasExternalScripts(draft);
 
   const modeTitle =
@@ -176,7 +194,7 @@ export function PackStudioModal({
               {draft.iconLabel || '包'}
             </span>
             <span className="modal-title">
-              {modeTitle}：{draft.name || draft.id}
+              {modeTitle}：{draft.name || draft.id || '(未命名)'}
             </span>
             <span className="count-badge">{scopeBadge}</span>
           </div>
@@ -223,34 +241,48 @@ export function PackStudioModal({
             <span>3. 脚本源码与增量重扫</span>
             <span className="count-badge">{totalScripts}</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'hardware'}
+            className={`pack-studio-tab ${tab === 'hardware' ? 'active' : ''}`}
+            onClick={() => setTab('hardware')}
+          >
+            <Cpu size={13} />
+            <span>4. 模拟控件与通道池</span>
+            <span className="count-badge">{totalHardware}</span>
+          </button>
         </div>
-
-        {preservedNotes.length > 0 && (
-          <div className="pack-studio-preserve-bar">
-            <Package size={13} />
-            <span>
-              本包含高级声明（{preservedNotes.join('、')}），保存与导出时将自动 100% 无损保留。
-            </span>
-          </div>
-        )}
 
         <div className="pack-studio-body">
           {tab === 'meta' && (
             <PackStudioMetaTab
               draft={draft}
               idLocked={request.mode === 'edit'}
-              autoSyncNewDraftId={request.mode === 'create'}
+              onRenamePackId={handleRenamePackId}
               onChangeDraft={setDraft}
             />
           )}
           {tab === 'blocks' && (
-            <PackStudioBlocksTab draft={draft} onChangeDraft={setDraft} />
+            <PackStudioBlocksTab
+              draft={draft}
+              onChangeDraft={setDraft}
+              onJumpToHardwareTab={() => setTab('hardware')}
+            />
           )}
           {tab === 'scripts' && (
             <PackStudioScriptsTab
               draft={draft}
               onChangeDraft={setDraft}
               onRescanApplied={(msg) => onNotify(msg)}
+            />
+          )}
+          {tab === 'hardware' && (
+            <PackStudioHardwareTab
+              draft={draft}
+              onChangeDraft={setDraft}
+              onNotify={onNotify}
+              onJumpToScriptsTab={() => setTab('scripts')}
             />
           )}
         </div>

@@ -85,14 +85,27 @@ import {
   mergeAttachedScriptFilesToPack,
   scanScriptLibraryFile,
 } from '../extensions/scriptLibScanner';
+import type { PolyExtensionPack, SimWidgetSpec } from '../extensions/types';
 import {
+  buildDefaultHatConditions,
   buildDefaultImportsForModule,
+  buildSandboxMockScaffoldForPack,
   clonePackForStudio,
+  convertBlockKind,
+  convertSimWidgetKind,
   createBlankPackDraft,
+  createDefaultChannelPool,
+  createDefaultSimWidget,
+  createNewBlockInSection,
+  removeSimWidgetInPack,
+  renameBlockArgWithSync,
   renamePackIdWithSmartSync,
+  renamePackIdWithSmartSyncResult,
+  renameSimWidgetKeyInPack,
   renderBlockPreviewCode,
   resolvePreferredModuleName,
 } from '../../components/packStudio/packStudioTypes';
+import { parseExtensionBlockMessage } from '../extensions/registry';
 import { buildZipBytes } from '../export/zipWriter';
 import {
   DEMO_PROJECTS,
@@ -2634,5 +2647,368 @@ exports.verify = function(data, expected) { return data.length === expected; };
     expect(renamedClone.imports?.lua).toEqual(['local logger = require("logger")']);
     expect(resolvePreferredModuleName(renamedClone)).toBe('logger');
     expect(buildDefaultImportsForModule('my_mod').python).toEqual(['import my_mod']);
+  });
+
+  it('validates Pack Studio v2 full matrix: keystroke-safe IDs, all 8 simWidgets + key propagation, hat/channel-pool editors, 3-language codegen, and .polyext.zip round-trip', async () => {
+    const existingIds = new Set(extensionRegistry.listAll().map((p) => p.id));
+
+    // 1. Keystroke-by-keystroke Pack ID clear & retype with hyphen preserves smart sync without eating '-'
+    let draft = createBlankPackDraft(existingIds);
+    let trackedMod = resolvePreferredModuleName(draft);
+    const keystrokes = ['', 's', 'sm', 'sma', 'smar', 'smart', 'smart-', 'smart-p', 'smart-panel'];
+    for (const ks of keystrokes) {
+      const res = renamePackIdWithSmartSyncResult(draft, ks, true, trackedMod);
+      draft = res.pack;
+      trackedMod = res.nextPlaceholderMod;
+      expect(draft.id).toBe(ks);
+    }
+    expect(draft.id).toBe('smart-panel');
+    expect(draft.imports?.lua).toEqual(['local smart_panel = require("smart_panel")']);
+    expect(draft.imports?.python).toEqual(['import smart_panel']);
+    expect(draft.imports?.js).toEqual(['const smart_panel = require("smart_panel");']);
+    expect(draft.sections[0].blocks[0].type).toBe('ext_smart_panel_action');
+
+    // Empty ID must fail validator cleanly
+    expect(() => validateExtensionPack({ ...draft, id: '' })).toThrow(/扩展包 id 必填/);
+
+    // 2. All 8 simWidget kinds + duplicate key rejection + conversion + key rename propagation ($state + simWidgetKeys) + deletion pruning
+    const allKinds = [
+      'led',
+      'tricolor',
+      'rgb',
+      'bar',
+      'screen',
+      'slider',
+      'toggle',
+      'button',
+    ] as const;
+    const widgets: SimWidgetSpec[] = [];
+    const usedKeys = new Set<string>();
+    for (const kind of allKinds) {
+      const w = createDefaultSimWidget(kind, usedKeys);
+      usedKeys.add(w.key);
+      widgets.push(w);
+    }
+    expect(widgets).toHaveLength(8);
+    expect(validateExtensionPack({ ...draft, simWidgets: widgets }).simWidgets).toHaveLength(8);
+
+    // Duplicate simWidget key must be rejected by validator
+    expect(() =>
+      validateExtensionPack({
+        ...draft,
+        simWidgets: [widgets[0], { ...widgets[1], key: widgets[0].key }],
+      }),
+    ).toThrow(/重复的控件 key/);
+
+    // Convert button <-> toggle preserves emitEvent cleanly
+    const btnWidget = {
+      ...createDefaultSimWidget('button', new Set()),
+      key: 'btnA',
+      label: '面板按键 A',
+      emitEvent: {
+        eventName: 'on_panel_btn',
+        args: ['A', '$value', '$state:temp'] as Array<string | number | boolean>,
+        trigger: 'change' as const,
+      },
+    };
+    const convertedToggle = convertSimWidgetKind(btnWidget, 'toggle');
+    expect(convertedToggle.kind).toBe('toggle');
+    expect(convertedToggle.emitEvent?.eventName).toBe('on_panel_btn');
+    const convertedLed = convertSimWidgetKind(btnWidget, 'led');
+    expect(convertedLed.emitEvent).toBeUndefined();
+
+    // Propagate widget key rename across BOTH block.simWidgetKeys AND sibling emitEvent $state:<key>
+    const ledWidget = { ...createDefaultSimWidget('led', new Set()), key: 'led', label: '面板灯' };
+    const tempWidget = { ...createDefaultSimWidget('slider', new Set()), key: 'temp', label: '温度', min: 0, max: 100, default: 25 };
+    let hwPack: PolyExtensionPack = {
+      ...draft,
+      name: '智能外设面板',
+      simWidgets: [ledWidget, tempWidget, btnWidget],
+      sections: [
+        {
+          ...draft.sections[0],
+          label: '面板',
+          handleConfigs: [{ ...createDefaultChannelPool('PWM'), prefix: 'PWM', min: 1, max: 8, defaultCount: 4 }],
+          blocks: [
+            {
+              ...draft.sections[0].blocks[0],
+              type: 'ext_smart_panel_led',
+              message0: '设置面板灯 %1',
+              args0: [{ type: 'field_dropdown', name: 'STATE', options: [['点亮', 'true'], ['熄灭', 'false']] }],
+              fields: { STATE: 'true' },
+              shadows: undefined,
+              simWidgetKeys: ['led'],
+              code: {
+                lua: { template: 'smart_panel.set_led({{STATE:bool}})' },
+                python: { template: 'smart_panel.set_led({{STATE:bool}})' },
+                js: { template: 'smart_panel.set_led({{STATE:bool}});' },
+              },
+            },
+            {
+              type: 'ext_smart_panel_pwm',
+              kind: 'statement' as const,
+              message0: '设置 PWM %1 占空比 %2',
+              args0: [
+                { type: 'field_channel_id', name: 'CH' },
+                { type: 'input_value', name: 'DUTY' },
+              ],
+              fields: { CH: '0' },
+              shadows: { DUTY: { type: 'math_number' as const, value: 50 } },
+              code: {
+                lua: { template: 'smart_panel.set_pwm({{CH:int}}, {{DUTY}}){{CH:channel_comment}}' },
+                python: { template: 'smart_panel.set_pwm({{CH:int}}, {{DUTY}}){{CH:channel_comment}}' },
+                js: { template: 'smart_panel.set_pwm({{CH:int}}, {{DUTY}});{{CH:channel_comment}}' },
+              },
+            },
+            {
+              type: 'ext_smart_panel_temp',
+              kind: 'value' as const,
+              outputType: 'Number',
+              message0: '读取面板温度',
+              simWidgetKeys: ['temp'],
+              code: {
+                lua: { template: 'smart_panel.read_temp()' },
+                python: { template: 'smart_panel.read_temp()' },
+                js: { template: 'smart_panel.read_temp()' },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    // Rename `temp` -> "" (select-all Backspace clear) -> char-by-char `amb_temp` updates BOTH block.simWidgetKeys and btnA emitEvent `$state:temp`
+    let renamedWidgetPack = hwPack;
+    let trackedWidgetKey = 'temp';
+    for (const ks of ['', 'a', 'am', 'amb', 'amb_', 'amb_temp']) {
+      renamedWidgetPack = renameSimWidgetKeyInPack(
+        renamedWidgetPack,
+        1,
+        ks,
+        trackedWidgetKey,
+      );
+      if (ks) trackedWidgetKey = ks;
+    }
+    expect(renamedWidgetPack.simWidgets?.[1].key).toBe('amb_temp');
+    expect(renamedWidgetPack.sections[0].blocks[2].simWidgetKeys).toEqual(['amb_temp']);
+    expect(renamedWidgetPack.simWidgets?.[2].emitEvent?.args).toEqual(['A', '$value', '$state:amb_temp']);
+
+    // Deleting a widget prunes stale simWidgetKeys cleanly (leaving undefined instead of empty array)
+    const afterRemoveLed = removeSimWidgetInPack(renamedWidgetPack, 0);
+    expect(afterRemoveLed.sections[0].blocks[0].simWidgetKeys).toBeUndefined();
+    expect(afterRemoveLed.simWidgets?.map((w) => w.key)).toEqual(['amb_temp', 'btnA']);
+
+    // 3. Hat creation, kind conversion (statement <-> hat <-> value), arg rename across ALL 5 hat templates, and real channel-pool preview
+    const stmtBlk = createNewBlockInSection(hwPack, 'statement', 0);
+    const asHat = convertBlockKind(hwPack, stmtBlk, 'hat');
+    expect(asHat.kind).toBe('hat');
+    expect(asHat.code).toBeUndefined();
+    expect(asHat.hat?.eventName).toBe('on_panel_btn');
+    const asVal = convertBlockKind(hwPack, asHat, 'value');
+    expect(asVal.kind).toBe('value');
+    expect(asVal.hat).toBeUndefined();
+    expect(asVal.code?.lua?.template).toBeTruthy();
+
+    // Build real dispatch hat block and rename its arg via clear -> retype
+    let hatBlk = createNewBlockInSection(hwPack, 'hat', 0);
+    hatBlk = {
+      ...hatBlk,
+      type: 'ext_smart_panel_on_btn',
+      message0: '当面板按键 %1 按下时',
+      args0: [{ type: 'field_dropdown', name: 'KEY', options: [['按键 A', 'A'], ['按键 B', 'B']] }],
+      fields: { KEY: 'A' },
+      simWidgetKeys: ['btnA'],
+      hat: {
+        eventName: 'on_panel_btn',
+        params: ['key', 'pressed'],
+        mode: 'dispatch',
+        condition: {},
+        branchComment: { lua: ' -- {{KEY}}', python: ' # {{KEY}}', js: ' // {{KEY}}' },
+        duplicateKeyTemplate: '{{KEY}}',
+        scopeLabelTemplate: 'on_panel_btn · {{KEY}}',
+        scopeShortTemplate: '键{{KEY}}',
+        scopeCategory: 'event',
+        keepsAlive: true,
+      },
+    };
+    hatBlk.hat!.condition = buildDefaultHatConditions(hatBlk);
+    expect(hatBlk.hat!.condition!.lua).toBe('key == {{KEY:json}}');
+    expect(hatBlk.hat!.condition!.js).toBe('key === {{KEY:json}}');
+
+    // Clear KEY -> "" then type BTN with trackedOldName="KEY" -> all 5 hat template fields sync
+    const clearedArgHat = renameBlockArgWithSync(hatBlk, 0, '', 'KEY');
+    expect(clearedArgHat.args0?.[0].name).toBe('');
+    expect(() =>
+      validateExtensionPack({
+        ...hwPack,
+        sections: [{ ...hwPack.sections[0], blocks: [clearedArgHat] }],
+      }),
+    ).toThrow(/缺少合法参数名/);
+    hatBlk = renameBlockArgWithSync(clearedArgHat, 0, 'BTN', 'KEY');
+    expect(hatBlk.args0?.[0].name).toBe('BTN');
+    expect(hatBlk.fields?.BTN).toBe('A');
+    expect(hatBlk.hat?.condition?.lua).toBe('key == {{BTN:json}}');
+    expect(hatBlk.hat?.condition?.js).toBe('key === {{BTN:json}}');
+    expect(hatBlk.hat?.branchComment?.python).toBe(' # {{BTN}}');
+    expect(hatBlk.hat?.duplicateKeyTemplate).toBe('{{BTN}}');
+    expect(hatBlk.hat?.scopeLabelTemplate).toBe('on_panel_btn · {{BTN}}');
+    expect(hatBlk.hat?.scopeShortTemplate).toBe('键{{BTN}}');
+
+    // Invalid hat.params & extractBranchFnPrefix rejected cleanly by validator
+    expect(() =>
+      validateExtensionPack({
+        ...hwPack,
+        sections: [
+          {
+            ...hwPack.sections[0],
+            blocks: [{ ...hatBlk, hat: { ...hatBlk.hat!, params: ['123bad'] } }],
+          },
+        ],
+      }),
+    ).toThrow(/hat\.params 包含非法参数名/);
+    expect(() =>
+      validateExtensionPack({
+        ...hwPack,
+        sections: [
+          {
+            ...hwPack.sections[0],
+            blocks: [{ ...hatBlk, hat: { ...hatBlk.hat!, extractBranchFnPrefix: '9bad' } }],
+          },
+        ],
+      }),
+    ).toThrow(/extractBranchFnPrefix/);
+
+    // Channel-pool prefix (`PWM`) reflects in BOTH block chip preview and code preview
+    hwPack = {
+      ...hwPack,
+      sections: [{ ...hwPack.sections[0], blocks: [...hwPack.sections[0].blocks, hatBlk] }],
+    };
+    const resolvedSec = resolvePackSections(hwPack)[0];
+    const pwmPreviewSegs = parseExtensionBlockMessage(hwPack.sections[0].blocks[1], resolvedSec);
+    expect(pwmPreviewSegs.some((s) => s.kind === 'arg' && s.label === 'PWM0')).toBe(true);
+    expect(renderBlockPreviewCode(hatBlk, 'lua', resolvedSec)).toContain('function on_panel_btn(key, pressed)');
+    expect(renderBlockPreviewCode(hatBlk, 'python', resolvedSec)).toContain('def on_panel_btn(key, pressed):');
+    expect(renderBlockPreviewCode(hatBlk, 'js', resolvedSec)).toContain('function on_panel_btn(key, pressed)');
+
+    // 4. One-click sandboxMock scaffold generation produces runnable Lua / Python / JS mocks & switches to .polyext.zip
+    expect(packHasExternalScripts(hwPack)).toBe(false);
+    const mockScaffold = buildSandboxMockScaffoldForPack(hwPack);
+    expect(mockScaffold.moduleName).toBe('smart_panel');
+    expect(mockScaffold.sources.lua).toContain('__poly_sim_set("led"');
+    expect(mockScaffold.sources.lua).toContain('__poly_sim_get("temp")');
+    expect(mockScaffold.sources.python).toContain('_poly.sim_set("led"');
+    expect(mockScaffold.sources.js).toContain('_poly.sim_set("led"');
+    hwPack = validateExtensionPack({ ...hwPack, sandboxMock: mockScaffold });
+    expect(packHasExternalScripts(hwPack)).toBe(true);
+
+    // 5. Full end-to-end: register -> enable -> real Blockly workspace -> 3-language codegen (0 diagnostics) -> .polyext.zip round-trip
+    extensionRegistry.importPack(hwPack);
+    try {
+      const simPacks = extensionRegistry.getActiveSimPacks(['smart-panel']);
+      expect(simPacks.map((p) => p.id)).toEqual(['smart-panel']);
+      expect(simPacks[0].simWidgets?.map((w) => w.key)).toEqual(['led', 'temp', 'btnA']);
+
+      const catSpecs = extensionRegistry.toCategorySpecs(['smart-panel']);
+      const panelCat = catSpecs.find((c) => c.id === 'ext_smart-panel');
+      expect(panelCat).toBeDefined();
+      expect(panelCat?.flyoutButton?.text).toContain('PWM');
+      expect(panelCat?.flyoutButton?.callbackKey).toBe(
+        OPEN_HANDLE_CHANNEL_CONFIG_CALLBACK,
+      );
+
+      setActiveProjectCapabilities(['smart-panel']);
+      setActiveChannelPoolConfigs({ 'smart-panel': { count: 4, aliases: { '0': '主电机' } } });
+
+      const ws = new Blockly.Workspace();
+      Blockly.serialization.workspaces.load(
+        {
+          blocks: {
+            languageVersion: 0,
+            blocks: [
+              {
+                type: 'poly_on_start',
+                id: 'st1',
+                inputs: {
+                  BODY: {
+                    block: {
+                      type: 'ext_smart_panel_pwm',
+                      id: 'pwm1',
+                      fields: { CH: '0' },
+                      inputs: {
+                        DUTY: { block: { type: 'math_number', id: 'n1', fields: { NUM: 75 } } },
+                      },
+                      next: {
+                        block: {
+                          type: 'poly_print',
+                          id: 'pr1',
+                          inputs: {
+                            VALUE: { block: { type: 'ext_smart_panel_temp', id: 'tmp1' } },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                type: 'ext_smart_panel_on_btn',
+                id: 'hat1',
+                fields: { BTN: 'A' },
+                inputs: {
+                  BODY: {
+                    block: {
+                      type: 'ext_smart_panel_led',
+                      id: 'led1',
+                      fields: { STATE: 'true' },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+        ws,
+      );
+
+      for (const lang of ['lua', 'python', 'js'] as const) {
+        const res = backendRegistry.get(lang).generate(ws);
+        expect(res.diagnostics, `${lang} diagnostics`).toEqual([]);
+        expect(res.isEventDriven).toBe(true);
+        expect(res.code).toContain('smart_panel.set_pwm(0, 75)');
+        expect(res.code).toContain('PWM0: 主电机');
+        expect(res.code).toContain('smart_panel.read_temp()');
+        expect(res.code).toContain('on_panel_btn');
+        expect(res.code).toContain('smart_panel.set_led(');
+      }
+      ws.dispose();
+
+      // Export .polyext.zip & round-trip re-import
+      const artifact = buildExtensionPackExportArtifact(hwPack);
+      expect(artifact.kind).toBe('zip');
+      expect(artifact.fileName).toBe('smart-panel.polyext.zip');
+      expect(artifact.entries.map((e) => e.path)).toEqual([
+        'pack.polyext.json',
+        'mock/smart_panel.js',
+        'mock/smart_panel.lua',
+        'mock/smart_panel.py',
+      ]);
+      const reimported = await parseImportedExtensionPackFile(artifact.zipBytes!);
+      expect(reimported.simWidgets).toEqual(hwPack.simWidgets);
+      expect(reimported.sections[0].handleConfigs).toEqual(hwPack.sections[0].handleConfigs);
+      expect(reimported.sections[0].blocks[3].hat).toEqual(hwPack.sections[0].blocks[3].hat);
+      expect(reimported.sandboxMock?.sources.lua?.trim()).toBe(
+        hwPack.sandboxMock?.sources.lua?.trim(),
+      );
+      expect(reimported.sandboxMock?.sources.python?.trim()).toBe(
+        hwPack.sandboxMock?.sources.python?.trim(),
+      );
+      expect(reimported.sandboxMock?.sources.js?.trim()).toBe(
+        hwPack.sandboxMock?.sources.js?.trim(),
+      );
+    } finally {
+      extensionRegistry.removePack('smart-panel');
+      setActiveProjectCapabilities([]);
+      setActiveChannelPoolConfigs({});
+    }
   });
 });

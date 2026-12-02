@@ -48,6 +48,34 @@ export interface ExportToolchainMeta {
   readonly notes?: string;
 }
 
+/** Language-agnostic descriptor for a generated sandboxMock stub method. */
+export interface SandboxMockMethodSpec {
+  readonly name: string;
+  readonly argCount: number;
+  readonly kind: 'statement' | 'value';
+  readonly widgetKey?: string;
+  readonly widgetKind?: string;
+  readonly widgetDefault?: unknown;
+  readonly widgetMin?: number;
+}
+
+/** Optional language-owned syntax hints consumed by Pack Studio without branching on concrete language IDs. */
+export interface PackStudioDialectHints {
+  /** Equality operator for dispatch hat conditions (e.g. '==' or '==='). */
+  readonly eqOp: string;
+  /** Logical AND operator for dispatch hat conditions (e.g. 'and' or '&&'). */
+  readonly andOp: string;
+  /** Formats a singleton top-level callback preview block. */
+  readonly formatSingletonHatPreview: (eventName: string, params: string[]) => string;
+  /** Formats a quick-insert simulator state write snippet for sandboxMock editing. */
+  readonly formatSimSetSnippet: (key: string) => string;
+  /** Generates a runnable sandboxMock module scaffold from declarative block/widget specs. */
+  readonly formatSandboxMockModule: (
+    moduleName: string,
+    methods: readonly SandboxMockMethodSpec[],
+  ) => string;
+}
+
 /**
  * Complete syntax, highlighting, library-binding, and export metadata owned by a single target backend.
  * Every registered `ScriptBackendAdapter` provides its own `LanguageDialect` as the single source of truth.
@@ -78,6 +106,8 @@ export interface LanguageDialect<TId extends string = string> {
   readonly extractErrorLine?: (message: string) => number | undefined;
   /** Optional toolchain hint for compiled or export-only target languages. */
   readonly exportToolchain?: ExportToolchainMeta;
+  /** Optional Pack Studio code/mock preview & scaffolding helpers owned by this language plugin. */
+  readonly packStudioHints?: PackStudioDialectHints;
 }
 
 /** Shared helper for backend library scanners to parse comma-separated parameter lists cleanly. */

@@ -120,6 +120,50 @@ export const PYTHON_DIALECT = {
       ? Number(matches[matches.length - 1][1])
       : undefined;
   },
+  packStudioHints: {
+    eqOp: '==',
+    andOp: 'and',
+    formatSingletonHatPreview: (eventName, params) =>
+      `def ${eventName}(${params.join(', ')}):\n    # ...`,
+    formatSimSetSnippet: (key) => `_poly.sim_set(${JSON.stringify(key)}, True)`,
+    formatSandboxMockModule: (_moduleName, methods) => {
+      const lines = ['import _poly', ''];
+      for (const m of methods) {
+        const argList = Array.from({ length: m.argCount }, (_, i) => `v${i + 1}`).join(', ');
+        lines.push(`def ${m.name}(${argList}):`);
+        if (m.widgetKey) {
+          const k = JSON.stringify(m.widgetKey);
+          if (m.kind === 'value') {
+            if (m.widgetKind === 'slider' || m.widgetKind === 'bar') {
+              const defVal = typeof m.widgetDefault === 'number' ? m.widgetDefault : (m.widgetMin ?? 0);
+              lines.push(`    v = _poly.sim_get(${k})`);
+              lines.push(`    return float(v) if v is not None else ${defVal}`);
+            } else if (m.widgetKind === 'led' || m.widgetKind === 'button' || m.widgetKind === 'toggle') {
+              lines.push(`    return bool(_poly.sim_get(${k}))`);
+            } else {
+              lines.push(`    return _poly.sim_get(${k})`);
+            }
+          } else if (m.widgetKind === 'screen') {
+            if (m.argCount > 0) {
+              lines.push(`    _poly.sim_set(${JSON.stringify(`${m.widgetKey}:append`)}, str(v1))`);
+            } else {
+              lines.push(`    _poly.sim_set(${JSON.stringify(`${m.widgetKey}:clear`)}, True)`);
+            }
+          } else if (m.widgetKind === 'led' || m.widgetKind === 'toggle' || m.widgetKind === 'button') {
+            lines.push(`    _poly.sim_set(${k}, ${m.argCount > 0 ? 'bool(v1)' : 'True'})`);
+          } else if (m.widgetKind === 'bar' || m.widgetKind === 'slider') {
+            lines.push(`    _poly.sim_set(${k}, float(v${m.argCount || 1}))`);
+          } else {
+            lines.push(`    _poly.sim_set(${k}, str(${m.argCount > 0 ? 'v1' : '""'}))`);
+          }
+        } else {
+          lines.push(m.kind === 'value' ? '    return 0' : '    pass');
+        }
+        lines.push('');
+      }
+      return lines.join('\n').trimEnd();
+    },
+  },
 } as const satisfies LanguageDialect<'python'>;
 
 let pythonGeneratorsRegistered = false;

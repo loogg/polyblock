@@ -3,11 +3,13 @@ import {
   FileCode2,
   Plus,
   RefreshCw,
+  Sparkles,
   Square,
   Trash2,
   Upload,
+  Wand2,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   backendRegistry,
   getSupportedScriptAcceptAttr,
@@ -23,7 +25,11 @@ import type {
   PolyExtensionPack,
 } from '../../core/extensions/types';
 import { PolySelect, type PolySelectOption } from '../PolySelect';
-import { sanitizeIdentifier } from './packStudioTypes';
+import {
+  buildSandboxMockScaffoldForPack,
+  filterModuleNameInput,
+  sanitizeIdentifier,
+} from './packStudioTypes';
 
 interface PackStudioScriptsTabProps {
   draft: PolyExtensionPack;
@@ -36,18 +42,20 @@ const ROLE_OPTIONS: Array<PolySelectOption<'entry' | 'helper'>> = [
   { value: 'helper', label: '辅助依赖 (helper · 随包导出)' },
 ];
 
+type ScriptTarget = { kind: 'mock' } | { kind: 'lib'; idx: number };
+
 export function PackStudioScriptsTab({
   draft,
   onChangeDraft,
   onRescanApplied,
 }: PackStudioScriptsTabProps) {
   const dialects = backendRegistry.listDialects();
-  const [activeTarget, setActiveTarget] = useState<string>(() =>
+  const [activeTarget, setActiveTarget] = useState<ScriptTarget>(() =>
     draft.sandboxMock
-      ? 'mock'
-      : draft.libs?.[0]
-        ? `lib:${draft.libs[0].moduleName}`
-        : 'mock',
+      ? { kind: 'mock' }
+      : (draft.libs?.length ?? 0) > 0
+        ? { kind: 'lib', idx: 0 }
+        : { kind: 'mock' },
   );
   const [activeLang, setActiveLang] = useState<string>(
     () => dialects[0]?.id ?? 'lua',
@@ -58,18 +66,29 @@ export function PackStudioScriptsTab({
   const supportedAccept = getSupportedScriptAcceptAttr();
 
   const libs = draft.libs ?? [];
-  const isMockSelected = activeTarget === 'mock';
-  const selectedLibName = activeTarget.startsWith('lib:')
-    ? activeTarget.slice(4)
-    : null;
-  const selectedLib: ExtensionModuleSource | undefined = selectedLibName
-    ? libs.find((l) => l.moduleName === selectedLibName)
-    : undefined;
+  const isMockSelected = activeTarget.kind === 'mock';
+  const safeLibIdx =
+    activeTarget.kind === 'lib'
+      ? Math.min(activeTarget.idx, Math.max(0, libs.length - 1))
+      : -1;
+  const selectedLib: ExtensionModuleSource | undefined =
+    activeTarget.kind === 'lib' ? libs[safeLibIdx] : undefined;
+
+  useEffect(() => {
+    if (activeTarget.kind === 'lib' && libs.length === 0) {
+      setActiveTarget({ kind: 'mock' });
+    } else if (activeTarget.kind === 'lib' && activeTarget.idx !== safeLibIdx) {
+      setActiveTarget({ kind: 'lib', idx: safeLibIdx });
+    }
+  }, [activeTarget, libs.length, safeLibIdx]);
 
   const handleToggleMock = (enable: boolean) => {
     onChangeDraft((prev) => {
       if (!enable) {
         return { ...prev, sandboxMock: undefined };
+      }
+      if ((prev.simWidgets?.length ?? 0) > 0 && !prev.sandboxMock) {
+        return { ...prev, sandboxMock: buildSandboxMockScaffoldForPack(prev) };
       }
       const fallbackMod = sanitizeIdentifier(prev.id.replace(/-/g, '_'), 'device');
       return {
@@ -80,7 +99,16 @@ export function PackStudioScriptsTab({
         },
       };
     });
-    if (enable) setActiveTarget('mock');
+    if (enable) setActiveTarget({ kind: 'mock' });
+  };
+
+  const handleRegenerateMockScaffold = () => {
+    const scaffold = buildSandboxMockScaffoldForPack(draft);
+    onChangeDraft((prev) => ({
+      ...prev,
+      sandboxMock: scaffold,
+    }));
+    onRescanApplied(`已按当前积木与模拟控件刷新多语言假桩骨架（mock/${scaffold.moduleName}.*）`);
   };
 
   const handleAddLibModule = () => {
@@ -92,6 +120,7 @@ export function PackStudioScriptsTab({
       candidate = `lib_mod_${seq}`;
       seq += 1;
     }
+    const nextIdx = libs.length;
     onChangeDraft((prev) => ({
       ...prev,
       libs: [
@@ -99,20 +128,22 @@ export function PackStudioScriptsTab({
         { moduleName: candidate, role: 'entry', sources: {} },
       ],
     }));
-    setActiveTarget(`lib:${candidate}`);
+    setActiveTarget({ kind: 'lib', idx: nextIdx });
     setRescanPlan(null);
   };
 
-  const handleDeleteLibModule = (modName: string) => {
+  const handleDeleteLibModule = (libIdx: number) => {
     onChangeDraft((prev) => {
-      const nextLibs = (prev.libs ?? []).filter((l) => l.moduleName !== modName);
+      const nextLibs = (prev.libs ?? []).filter((_, i) => i !== libIdx);
       return {
         ...prev,
         libs: nextLibs.length > 0 ? nextLibs : undefined,
       };
     });
-    if (activeTarget === `lib:${modName}`) {
-      setActiveTarget(draft.sandboxMock ? 'mock' : 'mock');
+    if (libs.length <= 1) {
+      setActiveTarget({ kind: 'mock' });
+    } else {
+      setActiveTarget({ kind: 'lib', idx: Math.max(0, libIdx - 1) });
     }
     setRescanPlan(null);
   };
@@ -137,8 +168,8 @@ export function PackStudioScriptsTab({
     if (!selectedLib) return;
     onChangeDraft((prev) => ({
       ...prev,
-      libs: (prev.libs ?? []).map((lib) => {
-        if (lib.moduleName !== selectedLib.moduleName) return lib;
+      libs: (prev.libs ?? []).map((lib, idx) => {
+        if (idx !== safeLibIdx) return lib;
         const nextSources = { ...lib.sources };
         if (nextText.length > 0) {
           nextSources[activeLang] = nextText;
@@ -148,6 +179,14 @@ export function PackStudioScriptsTab({
         return { ...lib, sources: nextSources };
       }),
     }));
+  };
+
+  const handleInsertSimSnippet = (key: string) => {
+    const activeDialect = backendRegistry.getDialect(activeLang);
+    const snippetLine = activeDialect?.packStudioHints
+      ? activeDialect.packStudioHints.formatSimSetSnippet(key)
+      : `_poly.sim_set(${JSON.stringify(key)}, ${activeDialect?.boolTrue ?? 'true'})`;
+    handleSourceChange(`${currentSource}\n${snippetLine}`);
   };
 
   const handleUploadScriptFiles = async (
@@ -178,29 +217,37 @@ export function PackStudioScriptsTab({
       return;
     }
 
+    let targetIndexToSelect = safeLibIdx >= 0 ? safeLibIdx : 0;
     onChangeDraft((prev) => {
-      const nextMap = new Map<string, ExtensionModuleSource>();
-      for (const lib of prev.libs ?? []) {
-        nextMap.set(lib.moduleName, { ...lib, sources: { ...lib.sources } });
-      }
+      const nextList: ExtensionModuleSource[] = (prev.libs ?? []).map((lib) => ({
+        ...lib,
+        sources: { ...lib.sources },
+      }));
       for (const s of scannedList) {
-        const targetModName =
-          picked.length === 1 && selectedLib ? selectedLib.moduleName : s.moduleName;
-        const entry = nextMap.get(targetModName) ?? {
-          moduleName: targetModName,
-          role: s.scanForBlocks ? 'entry' : 'helper',
-          sources: {},
-        };
-        entry.sources[s.language] = s.source;
-        nextMap.set(targetModName, entry);
+        if (picked.length === 1 && safeLibIdx >= 0 && nextList[safeLibIdx]) {
+          nextList[safeLibIdx].sources[s.language] = s.source;
+          targetIndexToSelect = safeLibIdx;
+          continue;
+        }
+        const existingIdx = nextList.findIndex(
+          (l) => l.moduleName === s.moduleName,
+        );
+        if (existingIdx >= 0) {
+          nextList[existingIdx].sources[s.language] = s.source;
+          targetIndexToSelect = existingIdx;
+        } else {
+          nextList.push({
+            moduleName: s.moduleName,
+            role: s.scanForBlocks ? 'entry' : 'helper',
+            sources: { [s.language]: s.source },
+          });
+          targetIndexToSelect = nextList.length - 1;
+        }
       }
-      return { ...prev, libs: Array.from(nextMap.values()) };
+      return { ...prev, libs: nextList };
     });
-    const first = scannedList[0];
-    const nextModName =
-      picked.length === 1 && selectedLib ? selectedLib.moduleName : first.moduleName;
-    setActiveTarget(`lib:${nextModName}`);
-    setActiveLang(first.language);
+    setActiveTarget({ kind: 'lib', idx: targetIndexToSelect });
+    setActiveLang(scannedList[0].language);
     setRescanPlan(null);
   };
 
@@ -256,12 +303,14 @@ export function PackStudioScriptsTab({
         <button
           type="button"
           className={`pack-studio-block-item ${isMockSelected ? 'active' : ''}`}
-          onClick={() => setActiveTarget('mock')}
+          onClick={() => setActiveTarget({ kind: 'mock' })}
         >
           <span className="pack-kind-dot kind-mock">假</span>
           <span className="pack-studio-block-item-text">
             <strong>
-              {draft.sandboxMock ? draft.sandboxMock.moduleName : '未启用 sandboxMock'}
+              {draft.sandboxMock
+                ? draft.sandboxMock.moduleName || '(未填模块名)'
+                : '未启用 sandboxMock'}
             </strong>
             <code>仅浏览器沙箱 · 导出自动剥离</code>
           </span>
@@ -289,22 +338,22 @@ export function PackStudioScriptsTab({
           </div>
         ) : (
           <div className="pack-studio-block-list">
-            {libs.map((lib) => {
+            {libs.map((lib, idx) => {
               const langCount = Object.values(lib.sources).filter((s) =>
                 Boolean(s?.trim()),
               ).length;
               return (
                 <button
-                  key={lib.moduleName}
+                  key={`lib-${idx}`}
                   type="button"
-                  className={`pack-studio-block-item ${activeTarget === `lib:${lib.moduleName}` ? 'active' : ''}`}
-                  onClick={() => setActiveTarget(`lib:${lib.moduleName}`)}
+                  className={`pack-studio-block-item ${activeTarget.kind === 'lib' && safeLibIdx === idx ? 'active' : ''}`}
+                  onClick={() => setActiveTarget({ kind: 'lib', idx })}
                 >
                   <span className="pack-kind-dot kind-lib">
                     {lib.role === 'helper' ? '辅' : '库'}
                   </span>
                   <span className="pack-studio-block-item-text">
-                    <strong>{lib.moduleName}</strong>
+                    <strong>{lib.moduleName || '(未填模块名)'}</strong>
                     <code>
                       {lib.role === 'helper' ? 'helper' : 'entry'} · {langCount} 语言
                     </code>
@@ -513,15 +562,27 @@ export function PackStudioScriptsTab({
                   <span>启用浏览器沙箱假桩（sandboxMock · 真机导出自动剥离）</span>
                 </label>
                 {draft.sandboxMock && (
-                  <button
-                    type="button"
-                    className="btn-outline"
-                    style={{ fontSize: 11.5, padding: '3px 8px' }}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <Upload size={11} />
-                    <span>从文件加载</span>
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      style={{ fontSize: 11.5, padding: '3px 8px' }}
+                      title="按当前包内积木与模拟控件自动生成 Lua / Python / JS 假桩骨架"
+                      onClick={handleRegenerateMockScaffold}
+                    >
+                      <Wand2 size={11} />
+                      <span>按控件生成骨架</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      style={{ fontSize: 11.5, padding: '3px 8px' }}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Upload size={11} />
+                      <span>从文件加载</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -533,6 +594,7 @@ export function PackStudioScriptsTab({
                       type="text"
                       className="settings-input pack-studio-mono"
                       value={draft.sandboxMock.moduleName}
+                      placeholder="my_device"
                       onChange={(e) =>
                         onChangeDraft((prev) =>
                           prev.sandboxMock
@@ -540,9 +602,7 @@ export function PackStudioScriptsTab({
                                 ...prev,
                                 sandboxMock: {
                                   ...prev.sandboxMock,
-                                  moduleName:
-                                    e.target.value.replace(/[^A-Za-z0-9_.-]+/g, '') ||
-                                    'mock_mod',
+                                  moduleName: filterModuleNameInput(e.target.value),
                                 },
                               }
                             : prev,
@@ -550,6 +610,34 @@ export function PackStudioScriptsTab({
                       }
                     />
                   </label>
+
+                  {(draft.simWidgets?.length ?? 0) > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 5,
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        marginBottom: 8,
+                      }}
+                    >
+                      <span className="pack-studio-subtle" style={{ fontSize: 11.5 }}>
+                        点击插入本包模拟控件键：
+                      </span>
+                      {draft.simWidgets!.map((w) => (
+                        <button
+                          key={w.key}
+                          type="button"
+                          className="pack-token-chip"
+                          title={`在末尾插入操作 "${w.key}" (${w.label}) 的 sim_set 示例`}
+                          onClick={() => handleInsertSimSnippet(w.key)}
+                        >
+                          <Sparkles size={10} />
+                          <span>{w.key}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="pack-studio-lang-tabs">
                     {dialects.map((d) => {
@@ -565,7 +653,7 @@ export function PackStudioScriptsTab({
                         >
                           <FileCode2 size={12} />
                           <span>
-                            mock/{draft.sandboxMock?.moduleName}.{d.extension}
+                            mock/{draft.sandboxMock?.moduleName || 'mod'}.{d.extension}
                           </span>
                           {hasCode && <span className="pack-dot-filled" />}
                         </button>
@@ -592,7 +680,7 @@ export function PackStudioScriptsTab({
             <>
               <div className="pack-studio-card-head">
                 <div className="pack-studio-card-title">
-                  真实脚本库模块：{selectedLib.moduleName}
+                  真实脚本库模块：{selectedLib.moduleName || '(未填模块名)'}
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
@@ -608,7 +696,7 @@ export function PackStudioScriptsTab({
                     type="button"
                     className="btn-ghost"
                     style={{ color: 'var(--danger)', fontSize: 11.5, padding: '3px 7px' }}
-                    onClick={() => handleDeleteLibModule(selectedLib.moduleName)}
+                    onClick={() => handleDeleteLibModule(safeLibIdx)}
                   >
                     <Trash2 size={12} />
                     <span>删除模块</span>
@@ -623,19 +711,15 @@ export function PackStudioScriptsTab({
                     type="text"
                     className="settings-input pack-studio-mono"
                     value={selectedLib.moduleName}
+                    placeholder="crc16"
                     onChange={(e) => {
-                      const nextName =
-                        e.target.value.replace(/[^A-Za-z0-9_.-]+/g, '') ||
-                        selectedLib.moduleName;
+                      const nextName = filterModuleNameInput(e.target.value);
                       onChangeDraft((prev) => ({
                         ...prev,
-                        libs: (prev.libs ?? []).map((l) =>
-                          l.moduleName === selectedLib.moduleName
-                            ? { ...l, moduleName: nextName }
-                            : l,
+                        libs: (prev.libs ?? []).map((l, idx) =>
+                          idx === safeLibIdx ? { ...l, moduleName: nextName } : l,
                         ),
                       }));
-                      setActiveTarget(`lib:${nextName}`);
                     }}
                   />
                 </label>
@@ -650,10 +734,8 @@ export function PackStudioScriptsTab({
                     onChange={(nextRole) =>
                       onChangeDraft((prev) => ({
                         ...prev,
-                        libs: (prev.libs ?? []).map((l) =>
-                          l.moduleName === selectedLib.moduleName
-                            ? { ...l, role: nextRole }
-                            : l,
+                        libs: (prev.libs ?? []).map((l, idx) =>
+                          idx === safeLibIdx ? { ...l, role: nextRole } : l,
                         ),
                       }))
                     }
@@ -673,7 +755,7 @@ export function PackStudioScriptsTab({
                     >
                       <FileCode2 size={12} />
                       <span>
-                        libs/{selectedLib.moduleName}.{d.extension}
+                        libs/{selectedLib.moduleName || 'lib'}.{d.extension}
                       </span>
                       {hasCode && <span className="pack-dot-filled" />}
                     </button>

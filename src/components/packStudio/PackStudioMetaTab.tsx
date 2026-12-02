@@ -8,11 +8,12 @@ import type {
   PolyExtensionPack,
 } from '../../core/extensions/types';
 import { PolySelect, type PolySelectOption } from '../PolySelect';
+import { BufferedTextarea } from './BufferedFields';
 import {
   PACK_COLOR_PRESETS,
   buildDefaultImportsForModule,
   createNewBlockInSection,
-  renamePackIdWithSmartSync,
+  filterSectionIdInput,
   resolvePreferredModuleName,
   sanitizeIdentifier,
 } from './packStudioTypes';
@@ -20,7 +21,7 @@ import {
 interface PackStudioMetaTabProps {
   draft: PolyExtensionPack;
   idLocked: boolean;
-  autoSyncNewDraftId: boolean;
+  onRenamePackId: (rawNextId: string) => void;
   onChangeDraft: (updater: (prev: PolyExtensionPack) => PolyExtensionPack) => void;
 }
 
@@ -35,7 +36,7 @@ const CATEGORY_TARGET_OPTIONS: Array<PolySelectOption<CategoryTargetSpec>> = [
 export function PackStudioMetaTab({
   draft,
   idLocked,
-  autoSyncNewDraftId,
+  onRenamePackId,
   onChangeDraft,
 }: PackStudioMetaTabProps) {
   const [tagInput, setTagInput] = useState('');
@@ -99,14 +100,15 @@ export function PackStudioMetaTab({
         seq += 1;
       }
       const nextIdx = prev.sections.length;
+      const nextLabel = `组件${nextIdx + 1}`;
       const newSec: ExtensionSectionSpec = {
         id: nextSecId,
-        label: `组件${nextIdx + 1}`,
+        label: nextLabel,
         visible: true,
         categoryTarget: 'own',
         toolboxOrder: 130 + nextIdx * 5,
         color: prev.color,
-        blocks: [createNewBlockInSection(prev, 'statement', 0)],
+        blocks: [createNewBlockInSection(prev, 'statement', nextIdx, nextLabel)],
       };
       return {
         ...prev,
@@ -134,19 +136,11 @@ export function PackStudioMetaTab({
             <span>扩展包 ID（2~48 位字母 / 数字 / - / _）</span>
             <input
               type="text"
-              className="settings-input"
+              className="settings-input pack-studio-mono"
               value={draft.id}
               disabled={idLocked}
               placeholder="my-sensor-pack"
-              onChange={(e) =>
-                onChangeDraft((prev) =>
-                  renamePackIdWithSmartSync(
-                    prev,
-                    e.target.value,
-                    autoSyncNewDraftId,
-                  ),
-                )
-              }
+              onChange={(e) => onRenamePackId(e.target.value)}
             />
           </label>
           <label className="pack-studio-field">
@@ -322,9 +316,10 @@ export function PackStudioMetaTab({
               <span>
                 {d.displayName} (<code>.{d.extension}</code>)
               </span>
-              <textarea
+              <BufferedTextarea
                 className="settings-input pack-studio-mono"
                 rows={2}
+                syncKey={`imports-${d.id}`}
                 value={(draft.imports?.[d.id] ?? []).join('\n')}
                 placeholder={
                   d.libBinding
@@ -333,7 +328,7 @@ export function PackStudioMetaTab({
                       )
                     : ''
                 }
-                onChange={(e) => handleUpdateImports(d.id, e.target.value)}
+                onChangeValue={(raw) => handleUpdateImports(d.id, raw)}
               />
             </label>
           ))}
@@ -359,18 +354,20 @@ export function PackStudioMetaTab({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {draft.sections.map((sec, idx) => {
             const target: CategoryTargetSpec = sec.categoryTarget ?? 'own';
+            const pool = sec.handleConfigs?.find((c) => c.kind === 'channel-pool');
             return (
-              <div key={`${sec.id}-${idx}`} className="pack-studio-section-row">
+              <div key={`sec-${idx}`} className="pack-studio-section-row">
                 <div className="pack-studio-grid-4">
                   <label className="pack-studio-field">
                     <span>组件 ID</span>
                     <input
                       type="text"
-                      className="settings-input"
+                      className="settings-input pack-studio-mono"
                       value={sec.id}
+                      placeholder="main"
                       onChange={(e) =>
                         handleUpdateSection(idx, {
-                          id: sanitizeIdentifier(e.target.value, 'main').slice(0, 32),
+                          id: filterSectionIdInput(e.target.value),
                         })
                       }
                     />
@@ -423,13 +420,58 @@ export function PackStudioMetaTab({
                   </label>
                 </div>
 
+                <div className="pack-studio-grid-2" style={{ marginTop: 8 }}>
+                  <label className="pack-studio-field">
+                    <span>组件说明（可选，悬浮组件开关显示）</span>
+                    <input
+                      type="text"
+                      className="settings-input"
+                      value={sec.description ?? ''}
+                      placeholder="简要描述本组件提供的能力范围"
+                      onChange={(e) =>
+                        handleUpdateSection(idx, {
+                          description: e.target.value || undefined,
+                        })
+                      }
+                    />
+                  </label>
+                  <div className="pack-studio-field" style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, paddingBottom: 5 }}>
+                      <input
+                        type="checkbox"
+                        checked={sec.visible !== false}
+                        onChange={(e) =>
+                          handleUpdateSection(idx, { visible: e.target.checked })
+                        }
+                      />
+                      <span>在左侧工具箱显示</span>
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, paddingBottom: 3 }}>
+                      <span>组件色</span>
+                      <input
+                        type="color"
+                        aria-label={`组件 ${sec.label} 颜色`}
+                        value={
+                          /^#[0-9a-fA-F]{6}$/.test(sec.color ?? '')
+                            ? sec.color!
+                            : draft.color
+                        }
+                        onChange={(e) =>
+                          handleUpdateSection(idx, { color: e.target.value })
+                        }
+                        style={{ width: 26, height: 22, border: 'none', background: 'none', cursor: 'pointer' }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
                 <div className="pack-studio-section-foot">
                   <span className="pack-studio-subtle">
                     含 {sec.blocks.length} 个积木
-                    {(sec.handleConfigs?.length ?? 0) > 0
-                      ? ` · 保留 ${sec.handleConfigs!.length} 组通道池`
+                    {pool
+                      ? ` · 通道池 ${pool.prefix ?? 'CH'}0~${pool.max - 1}`
                       : ''}
-                    {sec.runtimeMonitor ? ` · 保留监控 (${sec.runtimeMonitor})` : ''}
+                    {sec.runtimeMonitor ? ` · 运行监控 (${sec.runtimeMonitor})` : ''}
                   </span>
                   {draft.sections.length > 1 && (
                     <button

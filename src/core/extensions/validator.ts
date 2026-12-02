@@ -88,6 +88,7 @@ function validateSimWidgets(raw: unknown): SimWidgetSpec[] | undefined {
     throw new Error('simWidgets 必须是数组');
   }
   const out: SimWidgetSpec[] = [];
+  const seenKeys = new Set<string>();
   for (const item of raw) {
     if (!item || typeof item !== 'object') {
       throw new Error('simWidgets 中的每一项必须是对象');
@@ -104,13 +105,18 @@ function validateSimWidgets(raw: unknown): SimWidgetSpec[] | undefined {
     if (typeof w.key !== 'string' || !w.key.trim()) {
       throw new Error(`模拟控件 (${w.kind}) 缺少非空 key 字段`);
     }
+    const cleanKey = w.key.trim();
+    if (seenKeys.has(cleanKey)) {
+      throw new Error(`simWidgets 中存在重复的控件 key "${cleanKey}"`);
+    }
+    seenKeys.add(cleanKey);
     if (typeof w.label !== 'string' || !w.label.trim()) {
-      throw new Error(`模拟控件 (${w.key}) 缺少非空 label 字段`);
+      throw new Error(`模拟控件 (${cleanKey}) 缺少非空 label 字段`);
     }
     const emitEvent = validateEmitEvent(w.emitEvent);
     out.push({
       kind: w.kind as SimWidgetKind,
-      key: w.key.trim(),
+      key: cleanKey,
       label: w.label.trim(),
       ...(w.default !== undefined
         ? { default: w.default as SimWidgetSpec['default'] }
@@ -294,6 +300,25 @@ function validateBlockDef(
   if (typeof blk.message0 !== 'string' || !blk.message0.trim()) {
     throw new Error(`积木 ${blk.type} 缺少 message0`);
   }
+  if (Array.isArray(blk.args0)) {
+    const seenArgNames = new Set<string>();
+    for (const [idx, rawArg] of blk.args0.entries()) {
+      if (!rawArg || typeof rawArg !== 'object') {
+        throw new Error(`积木 ${blk.type} 的第 ${idx + 1} 个参数必须是对象`);
+      }
+      const arg = rawArg as Record<string, unknown>;
+      if (arg.type === 'field_label') continue;
+      if (typeof arg.name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(arg.name)) {
+        throw new Error(
+          `积木 ${blk.type} 的第 ${idx + 1} 个参数缺少合法参数名（需为字母/数字/下划线且不以数字开头）`,
+        );
+      }
+      if (seenArgNames.has(arg.name)) {
+        throw new Error(`积木 ${blk.type} 存在重复的参数名 "${arg.name}"`);
+      }
+      seenArgNames.add(arg.name);
+    }
+  }
   if (blk.kind === 'hat') {
     const hatObj = blk.hat as Record<string, unknown> | undefined;
     if (
@@ -306,6 +331,27 @@ function validateBlockDef(
     if (hatObj.mode !== 'singleton' && hatObj.mode !== 'dispatch') {
       throw new Error(
         `事件帽块 ${blk.type} 的 hat.mode 必须为 "singleton" 或 "dispatch"`,
+      );
+    }
+    if (hatObj.params !== undefined) {
+      if (!Array.isArray(hatObj.params)) {
+        throw new Error(`事件帽块 ${blk.type} 的 hat.params 必须是字符串数组`);
+      }
+      for (const p of hatObj.params) {
+        if (typeof p !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(p)) {
+          throw new Error(
+            `事件帽块 ${blk.type} 的 hat.params 包含非法参数名 "${String(p)}"`,
+          );
+        }
+      }
+    }
+    if (
+      typeof hatObj.extractBranchFnPrefix === 'string' &&
+      hatObj.extractBranchFnPrefix.length > 0 &&
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(hatObj.extractBranchFnPrefix)
+    ) {
+      throw new Error(
+        `事件帽块 ${blk.type} 的 hat.extractBranchFnPrefix 必须是合法函数名前缀`,
       );
     }
   } else {

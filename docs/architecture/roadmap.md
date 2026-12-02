@@ -15,19 +15,13 @@
   - 基于现有 `ScriptRunner` / `RunnerManager` 抽象，按需接入真实下载通道（Web Serial 串口 / 本机桥接 Agent / HTTP·WS 接口），一键将纯净导出脚本与 `libs` 下发至设备；
   - 支持将设备吐出的分级日志流只读回显至底部 `LogConsole`（天然复用 `DBG / INFO / WARN / ERROR` 分级着色与过滤），并复用 `SourceMap` 与 `extractErrorLine` 实现设备运行报错行号反向定位积木。
 
-### P2 · 扩展包可视化工作台 v2（模拟控件 / 事件帽块 / 通道池图形化配置）
-- **优先级理由**：可视化新建/编辑/克隆扩展包工作台 v1（基本信息、积木参数、多语言模板实时预览、在线编辑 `mock/`·`libs[]` 与 `libs[]` 智能增量重扫）及出厂种子包只读保护已落地；后续按需补齐高阶外设声明的零 JSON 配置体验。
-- **规划内容**：
-  - 在现有 Pack Studio 中新增「模拟控件与高级外设」标签页，图形化配置 8 种 `simWidgets[]` 并勾选绑定积木 `simWidgetKeys`；
-  - 支持可视化配置 `handleConfigs`（`channel-pool` 通道池）与 `hat` 事件回调帽块（`singleton` / `dispatch` 路由条件），让非工程人员也能零手写 JSON 构建带完整交互模拟面板的外设扩展包。
-
-### P3 · AI 受控白名单积木编排
-- **优先级理由**：在基础工具链与真机交付闭环后，结合 PolyBlock 的声明式能力白名单形成核心差异化提效能力。
+### P2 · AI 受控白名单积木编排
+- **优先级理由**：可视化扩展包工作台 v2（含基本信息/分类、语句/值/事件帽块积木模板、在线 `mock/`·`libs[]` 与智能增量重扫、8 种 `simWidgets[]` + `emitEvent` 与 `handleConfigs` 通道池零 JSON 配置及一键生成多语言假桩骨架）已全量闭环；后续在真机下发闭环后，结合 PolyBlock 的声明式能力白名单形成核心差异化提效能力。
 - **规划内容**：
   - 基于当前项目启用的板型与扩展包白名单（`pack.polyext.json` + JSON Schema），支持由自然语言让 AI 生成严格受限于当前板型能力白名单的工作区积木 JSON；
   - 生成结果经 PolyBlock 静态诊断与本地沙箱仿真跑通、人工可视化微调后再下发设备（兼具 AI 提效与积木护栏防呆；可先从无后端导出能力上下文 / 校验导入起步，按需扩展自带 API Key 面板）。
 
-### P4（暂缓 / 后期可选）· 本地工作目录双向同步（File System Access API）
+### P3（暂缓 / 后期可选）· 本地工作目录双向同步（File System Access API）
 - **双模定位（不增加普通用户门槛）**：当前「`IndexedDB` 工作区 + `.polyblock.zip` / `.polyext.zip` + 文件夹直导 + 单文件热覆盖」已覆盖全浏览器日常开发；该项作为 Chrome / Edge 专属研发增强模式延后按需评估。
 - **规划内容**：
   - 允许将单个工程或扩展包直接绑定至本地硬盘目录，编辑保存直接按标准目录（`project.polyblock.json` + `extensions/<id>/{pack.polyext.json, mock/, libs/}`）落盘，天然对接 Git；

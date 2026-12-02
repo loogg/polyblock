@@ -248,6 +248,51 @@ export const JS_DIALECT = {
     label: 'QuickJS / Node.js / Espruino',
     notes: '标准 CommonJS 风格 ES2023 脚本，支持浏览器 Worker 沙箱实时仿真与真机直接运行。',
   },
+  packStudioHints: {
+    eqOp: '===',
+    andOp: '&&',
+    formatSingletonHatPreview: (eventName, params) =>
+      `function ${eventName}(${params.join(', ')}) {\n  // ...\n}`,
+    formatSimSetSnippet: (key) => `_poly.sim_set(${JSON.stringify(key)}, true);`,
+    formatSandboxMockModule: (_moduleName, methods) => {
+      const lines = ['const _poly = require("_poly");', '', 'module.exports = {'];
+      for (const m of methods) {
+        const argList = Array.from({ length: m.argCount }, (_, i) => `v${i + 1}`).join(', ');
+        lines.push(`  ${m.name}(${argList}) {`);
+        if (m.widgetKey) {
+          const k = JSON.stringify(m.widgetKey);
+          if (m.kind === 'value') {
+            if (m.widgetKind === 'slider' || m.widgetKind === 'bar') {
+              const defVal = typeof m.widgetDefault === 'number' ? m.widgetDefault : (m.widgetMin ?? 0);
+              lines.push(`    const v = Number(_poly.sim_get(${k}));`);
+              lines.push(`    return Number.isFinite(v) ? v : ${defVal};`);
+            } else if (m.widgetKind === 'led' || m.widgetKind === 'button' || m.widgetKind === 'toggle') {
+              lines.push(`    return Boolean(_poly.sim_get(${k}));`);
+            } else {
+              lines.push(`    return _poly.sim_get(${k});`);
+            }
+          } else if (m.widgetKind === 'screen') {
+            if (m.argCount > 0) {
+              lines.push(`    _poly.sim_set(${JSON.stringify(`${m.widgetKey}:append`)}, String(v1));`);
+            } else {
+              lines.push(`    _poly.sim_set(${JSON.stringify(`${m.widgetKey}:clear`)}, true);`);
+            }
+          } else if (m.widgetKind === 'led' || m.widgetKind === 'toggle' || m.widgetKind === 'button') {
+            lines.push(`    _poly.sim_set(${k}, ${m.argCount > 0 ? 'Boolean(v1)' : 'true'});`);
+          } else if (m.widgetKind === 'bar' || m.widgetKind === 'slider') {
+            lines.push(`    _poly.sim_set(${k}, Number(v${m.argCount || 1}) || 0);`);
+          } else {
+            lines.push(`    _poly.sim_set(${k}, String(${m.argCount > 0 ? 'v1' : '""'}));`);
+          }
+        } else {
+          lines.push(m.kind === 'value' ? '    return 0;' : '    // TODO: 实现沙箱假桩行为');
+        }
+        lines.push('  },');
+      }
+      lines.push('};');
+      return lines.join('\n');
+    },
+  },
 } as const satisfies LanguageDialect<'js'>;
 
 let jsGeneratorsRegistered = false;

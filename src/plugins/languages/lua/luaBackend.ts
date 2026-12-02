@@ -222,6 +222,50 @@ export const LUA_DIALECT = {
     const m = /\[string[^\]]*\]:(\d+):/.exec(message) ?? /:(\d+):/.exec(message);
     return m ? Number(m[1]) : undefined;
   },
+  packStudioHints: {
+    eqOp: '==',
+    andOp: 'and',
+    formatSingletonHatPreview: (eventName, params) =>
+      `function ${eventName}(${params.join(', ')})\n  -- ...\nend`,
+    formatSimSetSnippet: (key) => `__poly_sim_set(${JSON.stringify(key)}, true)`,
+    formatSandboxMockModule: (_moduleName, methods) => {
+      const lines = ['local M = {}', ''];
+      for (const m of methods) {
+        const argList = Array.from({ length: m.argCount }, (_, i) => `v${i + 1}`).join(', ');
+        lines.push(`function M.${m.name}(${argList})`);
+        if (m.widgetKey) {
+          const k = JSON.stringify(m.widgetKey);
+          if (m.kind === 'value') {
+            if (m.widgetKind === 'slider' || m.widgetKind === 'bar') {
+              const defVal = typeof m.widgetDefault === 'number' ? m.widgetDefault : (m.widgetMin ?? 0);
+              lines.push(`  return tonumber(__poly_sim_get(${k})) or ${defVal}`);
+            } else if (m.widgetKind === 'led' || m.widgetKind === 'button' || m.widgetKind === 'toggle') {
+              lines.push(`  return __poly_sim_get(${k}) == true`);
+            } else {
+              lines.push(`  return __poly_sim_get(${k})`);
+            }
+          } else if (m.widgetKind === 'screen') {
+            if (m.argCount > 0) {
+              lines.push(`  __poly_sim_set(${JSON.stringify(`${m.widgetKey}:append`)}, tostring(v1))`);
+            } else {
+              lines.push(`  __poly_sim_set(${JSON.stringify(`${m.widgetKey}:clear`)}, true)`);
+            }
+          } else if (m.widgetKind === 'led' || m.widgetKind === 'toggle' || m.widgetKind === 'button') {
+            lines.push(`  __poly_sim_set(${k}, ${m.argCount > 0 ? 'v1 and true or false' : 'true'})`);
+          } else if (m.widgetKind === 'bar' || m.widgetKind === 'slider') {
+            lines.push(`  __poly_sim_set(${k}, tonumber(v${m.argCount || 1}) or 0)`);
+          } else {
+            lines.push(`  __poly_sim_set(${k}, tostring(${m.argCount > 0 ? 'v1' : '""'}))`);
+          }
+        } else {
+          lines.push(m.kind === 'value' ? '  return 0' : '  -- TODO: 实现沙箱假桩行为');
+        }
+        lines.push('end', '');
+      }
+      lines.push('return M');
+      return lines.join('\n');
+    },
+  },
 } as const satisfies LanguageDialect<'lua'>;
 
 let luaGeneratorsRegistered = false;
