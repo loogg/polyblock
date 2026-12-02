@@ -163,7 +163,7 @@ export interface ExtensionBlockRegisterContext {
 
 export interface ExtensionHatRegisterContext extends ExtensionBlockRegisterContext {
   hat: ExtensionHatSpec;
-  shouldExtractBranches: () => boolean;
+  shouldExtractBranches: (workspace?: Blockly.Workspace | null) => boolean;
 }
 
 export interface SharedProcCompileInput {
@@ -176,6 +176,8 @@ export interface SharedProcCompileInput {
   moduleName: string;
   sharedAttrByName: Map<string, string>;
   allAsyncSharedFnNames: Set<string>;
+  /** Optional explicit per-workspace CompileContext bound directly onto the temporary compilation workspace. */
+  compileContext?: CompileContext;
 }
 
 export interface SharedProcCompileOutput {

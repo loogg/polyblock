@@ -246,7 +246,9 @@ export function analyzeWorkspaceScopes(
   // 1) Cross-file Handle Shared (`handle.sharedVariables`)
   // 2) Single-file globals (used across >= 2 callbacks or unused file-scoped vars)
   // 3) Single-callback file vars (shown directly inside that callback's node)
-  const explicitSharedSet = new Set(getActiveHandleSharedVariables() ?? []);
+  const explicitSharedSet = new Set(
+    getActiveHandleSharedVariables(workspace) ?? [],
+  );
   const handleSharedVars: ScopedVariableItem[] = [];
   const fileGlobalVars: ScopedVariableItem[] = [];
   const singleScopeOwner = new Map<string, string>(); // varId -> scopeId

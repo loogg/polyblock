@@ -555,7 +555,7 @@ export function buildFlyoutToolbox(
 
   if (category.custom === 'VARIABLE' && workspace) {
     const vars = workspace.getVariableMap().getAllVariables();
-    const sharedSet = new Set(getActiveHandleSharedVariables() ?? []);
+    const sharedSet = new Set(getActiveHandleSharedVariables(workspace) ?? []);
     const sharedVars = vars.filter((v) => sharedSet.has(v.getName()));
     const fileVars = vars.filter((v) => !sharedSet.has(v.getName()));
 
@@ -649,11 +649,11 @@ export function buildFlyoutToolbox(
   }
 
   if (category.custom === 'PROCEDURE' && workspace) {
-    const sharedFnNames = getActiveHandleSharedFunctions() ?? [];
+    const sharedFnNames = getActiveHandleSharedFunctions(workspace) ?? [];
     const sharedFnSet = new Set(sharedFnNames);
-    const currentScriptId = getActiveHandleScriptId();
+    const currentScriptId = getActiveHandleScriptId(workspace);
     const allSharedEntries = collectHandleSharedFunctionEntries(
-      getActiveHandleScripts(),
+      getActiveHandleScripts(workspace),
       sharedFnNames,
       workspace,
       currentScriptId,

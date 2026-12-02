@@ -12,7 +12,7 @@ import {
 import type { BlocklyWorkbenchHandle } from '../components/BlocklyWorkbench';
 import { backendRegistry } from '../core/backends/registry';
 import type { GeneratedCodeResult } from '../core/backends/types';
-import { setActiveModuleConflicts } from '../core/blocks/workspaceContextBridge';
+import { patchWorkspaceContext } from '../core/blocks/workspaceContextBridge';
 import { compileHandleArtifacts } from '../core/compiler/handleBuilder';
 import { resolveProjectModules } from '../core/extensions/moduleResolver';
 import {
@@ -601,8 +601,10 @@ export function useExecutionController({
       runnerManager.setActive(runner);
 
       if (modResolution.conflicts.length > 0) {
-        setActiveModuleConflicts(modResolution.conflicts);
-        if (ws) regenerateFromWorkspace(ws, language);
+        if (ws) {
+          patchWorkspaceContext(ws, { moduleConflicts: modResolution.conflicts });
+          regenerateFromWorkspace(ws, language);
+        }
         setLogs(
           modResolution.conflicts.map((c, idx) => ({
             id: `mod-conflict-${Date.now()}-${idx}`,
@@ -824,7 +826,10 @@ export function useExecutionController({
       localExtensions: proj.localExtensions,
     });
     if (projectModRes.conflicts.length > 0) {
-      setActiveModuleConflicts(projectModRes.conflicts);
+      const ws = workbenchRef.current?.getWorkspace();
+      if (ws) {
+        patchWorkspaceContext(ws, { moduleConflicts: projectModRes.conflicts });
+      }
       setLogs(
         projectModRes.conflicts.map((c, idx) => ({
           id: `mconflict-${Date.now()}-${idx}`,

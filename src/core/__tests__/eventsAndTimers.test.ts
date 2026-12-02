@@ -5,13 +5,17 @@ import { buildHandleSharedModule } from '../backends/sharedModule';
 import { backendRegistry } from '../backends/registry';
 import { registerPolyBlocks } from '../blocks/definitions';
 import {
+  bindWorkspaceContext,
   getActiveChannelPoolConfig,
   getActiveHandleSharedVariables,
+  getSiblingScriptDropdownOptions,
+  patchWorkspaceContext,
   setActiveChannelPoolConfig,
   setActiveHandleScripts,
   setActiveHandleSharedFunctions,
   setActiveHandleSharedVariables,
   setActiveProjectCapabilities,
+  withWorkspaceCompileContext,
 } from '../blocks/workspaceContextBridge';
 import { extensionRegistry } from '../extensions/registry';
 
@@ -1405,5 +1409,191 @@ describe('Phase 5 & 6: Event-Driven ABI, Local Scoped Vars, Scope Tree & Multi-C
     ws.dispose();
     setActiveHandleSharedVariables(null);
     setActiveChannelPoolConfig(RT_TIMERS_CAP, { count: 8, aliases: {} });
+  });
+
+  it('isolates multiple concurrent Blockly.Workspace instances via WeakMap (including Flyout targetWorkspace inheritance & zero cross-canvas pollution)', () => {
+    const wsA = new Blockly.Workspace();
+    const wsB = new Blockly.Workspace();
+    try {
+      bindWorkspaceContext(wsA, {
+        channelPoolConfigs: {
+          [RT_TIMERS_CAP]: { count: 4, aliases: { '0': 'A心跳' } },
+        },
+        enabledCapabilities: ['rt.lifecycle', RT_TIMERS_CAP],
+        sharedVariables: ['flag_a'],
+        sharedFunctions: ['fn_a'],
+        handleScripts: [
+          {
+            id: 'a_main',
+            name: 'main',
+            isEntry: true,
+            declaredEvents: ['on_start'],
+            requiredScripts: [],
+          },
+          {
+            id: 'a_mod',
+            name: 'mod_a',
+            isEntry: false,
+            declaredEvents: [],
+            requiredScripts: [],
+          },
+        ],
+        currentScriptId: 'a_main',
+      });
+
+      bindWorkspaceContext(wsB, {
+        channelPoolConfigs: {
+          [RT_TIMERS_CAP]: { count: 6, aliases: { '0': 'B脉宽' } },
+        },
+        enabledCapabilities: ['rt.lifecycle', RT_TIMERS_CAP],
+        sharedVariables: ['flag_b'],
+        sharedFunctions: ['fn_b'],
+        handleScripts: [
+          {
+            id: 'b_main',
+            name: 'main',
+            isEntry: true,
+            declaredEvents: ['on_start'],
+            requiredScripts: [],
+          },
+          {
+            id: 'b_mod',
+            name: 'mod_b',
+            isEntry: false,
+            declaredEvents: [],
+            requiredScripts: [],
+          },
+        ],
+        currentScriptId: 'b_main',
+      });
+
+      // 1. Direct WeakMap lookups stay 100% isolated between wsA and wsB
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsA).aliases['0']).toBe('A心跳');
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsB).aliases['0']).toBe('B脉宽');
+      expect(getActiveHandleSharedVariables(wsA)).toEqual(['flag_a']);
+      expect(getActiveHandleSharedVariables(wsB)).toEqual(['flag_b']);
+
+      // 2. Flyout workspaces transparently inherit their owning targetWorkspace context
+      const mockFlyoutA = { targetWorkspace: wsA } as unknown as Blockly.Workspace;
+      const mockFlyoutB = { targetWorkspace: wsB } as unknown as Blockly.Workspace;
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, mockFlyoutA).aliases['0']).toBe('A心跳');
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, mockFlyoutB).aliases['0']).toBe('B脉宽');
+      expect(getSiblingScriptDropdownOptions(undefined, mockFlyoutA)).toEqual([
+        ['mod_a', 'mod_a'],
+      ]);
+      expect(getSiblingScriptDropdownOptions(undefined, mockFlyoutB)).toEqual([
+        ['mod_b', 'mod_b'],
+      ]);
+
+      // 3. ChannelIdFieldDropdown & ScriptNameFieldDropdown pick up their workspace's WeakMap
+      //    context immediately on setSourceBlock (zero global ambient state!)
+      const makeSampleJson = (varName: string, varId: string) => ({
+        blocks: {
+          languageVersion: 0,
+          blocks: [
+            {
+              type: 'poly_on_start',
+              id: `start_${varId}`,
+              inputs: {
+                BODY: {
+                  block: {
+                    type: 'variables_set',
+                    id: `set_${varId}`,
+                    fields: { VAR: { id: varId } },
+                    inputs: {
+                      VALUE: {
+                        block: { type: 'math_number', id: `num_${varId}`, fields: { NUM: 1 } },
+                      },
+                    },
+                    next: {
+                      block: {
+                        type: 'poly_start_timer',
+                        id: `tm_${varId}`,
+                        fields: { TIMER_ID: '0' },
+                        inputs: {
+                          PERIOD_MS: {
+                            block: { type: 'math_number', id: `ms_${varId}`, fields: { NUM: 100 } },
+                          },
+                          REPEAT: {
+                            block: { type: 'math_number', id: `rep_${varId}`, fields: { NUM: 0 } },
+                          },
+                        },
+                        next: {
+                          block: {
+                            type: 'poly_require_script',
+                            id: `req_${varId}`,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+        variables: [{ name: varName, id: varId }],
+      });
+
+      Blockly.serialization.workspaces.load(makeSampleJson('flag_a', 'va'), wsA);
+      Blockly.serialization.workspaces.load(makeSampleJson('flag_b', 'vb'), wsB);
+
+      const timerBlockA = wsA.getBlockById('tm_va')!;
+      const timerBlockB = wsB.getBlockById('tm_vb')!;
+      expect(timerBlockA.getField('TIMER_ID')?.getText()).toContain('A心跳');
+      expect(timerBlockB.getField('TIMER_ID')?.getText()).toContain('B脉宽');
+
+      const reqBlockA = wsA.getBlockById('req_va')!;
+      const reqBlockB = wsB.getBlockById('req_vb')!;
+      expect(reqBlockA.getFieldValue('SCRIPT')).toBe('mod_a');
+      expect(reqBlockB.getFieldValue('SCRIPT')).toBe('mod_b');
+
+      // 4. Interleaved compilation across Lua / Python / JS stays 100% isolated
+      const luaA = backendRegistry.get('lua').generate(wsA).code;
+      const luaB = backendRegistry.get('lua').generate(wsB).code;
+      expect(luaA).toContain('shared.flag_a = 1');
+      expect(luaA).toContain('T0: A心跳');
+      expect(luaA).toContain('require("mod_a")');
+      expect(luaA).not.toContain('B脉宽');
+
+      expect(luaB).toContain('shared.flag_b = 1');
+      expect(luaB).toContain('T0: B脉宽');
+      expect(luaB).toContain('require("mod_b")');
+      expect(luaB).not.toContain('A心跳');
+
+      const pyA = backendRegistry.get('python').generate(wsA).code;
+      const jsB = backendRegistry.get('js').generate(wsB).code;
+      expect(pyA).toContain('shared.flag_a = 1');
+      expect(pyA).toContain('T0: A心跳');
+      expect(jsB).toContain('shared.flag_b = 1');
+      expect(jsB).toContain('T0: B脉宽');
+
+      // 5. patchWorkspaceContext & withWorkspaceCompileContext on wsA NEVER leak into wsB
+      patchWorkspaceContext(wsA, {
+        channelPoolConfigs: {
+          [RT_TIMERS_CAP]: { count: 4, aliases: { '0': 'A新别名' } },
+        },
+      });
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsA).aliases['0']).toBe('A新别名');
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsB).aliases['0']).toBe('B脉宽');
+
+      withWorkspaceCompileContext(
+        wsA,
+        {
+          channelPoolConfigs: {
+            [RT_TIMERS_CAP]: { count: 2, aliases: { '0': 'A临时覆盖' } },
+          },
+        },
+        () => {
+          expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsA).aliases['0']).toBe('A临时覆盖');
+          expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsB).aliases['0']).toBe('B脉宽');
+        },
+      );
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsA).aliases['0']).toBe('A新别名');
+      expect(getActiveChannelPoolConfig(RT_TIMERS_CAP, 8, wsB).aliases['0']).toBe('B脉宽');
+    } finally {
+      wsA.dispose();
+      wsB.dispose();
+    }
   });
 });

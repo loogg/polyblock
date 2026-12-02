@@ -16,6 +16,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,7 +28,10 @@ import {
   type BlockCategorySpec,
 } from '../core/blocks/catalog';
 import { ChannelIdFieldDropdown } from '../core/blocks/channelField';
-import { registerPolyBlocks } from '../core/blocks/definitions';
+import {
+  registerPolyBlocks,
+  ScriptNameFieldDropdown,
+} from '../core/blocks/definitions';
 import { OPEN_HANDLE_CHANNEL_CONFIG_CALLBACK } from '../core/extensions/registry';
 import {
   MICRO_ZELOS_RENDERER_NAME,
@@ -38,13 +42,13 @@ import {
   polyblockLightTheme,
 } from '../core/blocks/themes';
 import {
+  bindWorkspaceContext,
   formatChannelLabel,
   getActiveChannelPoolConfig,
   getActiveHandleSharedFunctions,
   registerChannelAliasPromptHandler,
-  setActiveChannelPoolConfigs,
-  setActiveProjectCapabilities,
   type ChannelAliasPromptRequest,
+  type CompileContext,
 } from '../core/blocks/workspaceContextBridge';
 import type { ChannelPoolConfig, ThemeMode } from '../types/project';
 import type {
@@ -181,6 +185,7 @@ interface BlocklyWorkbenchProps {
   readOnlyLocked?: boolean;
   readOnlyLabel?: string;
   breakpoints: string[];
+  compileContext: CompileContext;
   enabledCapabilities: string[];
   extraCategories: BlockCategorySpec[];
   channelPoolConfigs: Record<string, ChannelPoolConfig>;
@@ -295,7 +300,11 @@ function registerBreakpointContextMenu(): void {
       const field = findChannelFieldOnBlock(scope.block);
       if (!field) return '设置通道别名...';
       const cid = Math.trunc(Number(field.getValue() ?? 0));
-      const cfg = getActiveChannelPoolConfig(field.configKey, field.defaultCount);
+      const cfg = getActiveChannelPoolConfig(
+        field.configKey,
+        field.defaultCount,
+        scope.block?.workspace,
+      );
       const label = formatChannelLabel(cid, cfg, field.prefix);
       return label.includes('·')
         ? `修改 ${label} 别名...`
@@ -368,7 +377,9 @@ function registerBreakpointContextMenu(): void {
     weight: -5.5,
     displayText: (scope) => {
       const fnName = String(scope.block?.getFieldValue('NAME') || '').trim();
-      const isShared = (getActiveHandleSharedFunctions() ?? []).includes(fnName);
+      const isShared = (
+        getActiveHandleSharedFunctions(scope.block?.workspace) ?? []
+      ).includes(fnName);
       return isShared
         ? '转为本文件私有函数（仅本脚本可用）'
         : '设为跨文件公共函数（归入 shared 模块）';
@@ -429,6 +440,7 @@ export const BlocklyWorkbench = forwardRef<
     readOnlyLocked = false,
     readOnlyLabel,
     breakpoints,
+    compileContext,
     enabledCapabilities,
     extraCategories,
     channelPoolConfigs,
@@ -457,6 +469,7 @@ export const BlocklyWorkbench = forwardRef<
   const onSelectRef = useRef(onSelectBlock);
   const onOpenTimerCfgRef = useRef(onOpenHandleTimerSettings);
   const initialDataRef = useRef(initialWorkspace);
+  const compileContextRef = useRef<CompileContext>(compileContext);
   const enabledCapsRef = useRef<string[]>(enabledCapabilities);
   const extraCatsRef = useRef<BlockCategorySpec[]>(extraCategories);
   const readOnlyLockedRef = useRef<boolean>(readOnlyLocked);
@@ -497,6 +510,7 @@ export const BlocklyWorkbench = forwardRef<
   onHandleFnRef.current = onHandleFunctionEvent;
   onSelectRef.current = onSelectBlock;
   onOpenTimerCfgRef.current = onOpenHandleTimerSettings;
+  compileContextRef.current = compileContext;
   enabledCapsRef.current = enabledCapabilities;
   extraCatsRef.current = extraCategories;
   currentToggleBpHandler = onToggleBreakpoint;
@@ -593,6 +607,9 @@ export const BlocklyWorkbench = forwardRef<
     });
 
     workspaceRef.current = ws;
+    // Bind this canvas instance's CompileContext into WeakMap BEFORE loading any blocks
+    // so ChannelIdFieldDropdown / ScriptNameFieldDropdown read fresh aliases & sibling scripts.
+    bindWorkspaceContext(ws, compileContextRef.current);
 
     // Ensure Blockly MetricsManager reports flyout width=0 whenever collapsed (manual or runtime read-only)
     // so scroll(0, 0), scrollCenter(), and centerOnBlock() use the full dot-grid canvas with zero phantom margin.
@@ -786,6 +803,13 @@ export const BlocklyWorkbench = forwardRef<
     };
   }, [refreshFlyout, syncFlyoutWidth]);
 
+  // Synchronize live CompileContext strictly into this workspace's WeakMap entry (before effects/paint)
+  useLayoutEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    bindWorkspaceContext(ws, compileContext);
+  }, [compileContext]);
+
   // Sync theme updates live
   useEffect(() => {
     const ws = workspaceRef.current;
@@ -795,15 +819,13 @@ export const BlocklyWorkbench = forwardRef<
 
   // Sync per-handle channel pool counts & aliases across ALL ChannelIdFieldDropdown blocks
   useEffect(() => {
-    setActiveChannelPoolConfigs(channelPoolConfigs);
     const ws = workspaceRef.current;
     if (!ws) return;
     for (const blk of ws.getAllBlocks(false)) {
       for (const input of blk.inputList) {
         for (const field of input.fieldRow) {
           if (field instanceof ChannelIdFieldDropdown) {
-            field.getOptions(false);
-            field.forceRerender();
+            field.refreshFromWorkspace();
           }
         }
       }
@@ -811,9 +833,23 @@ export const BlocklyWorkbench = forwardRef<
     refreshFlyout(activeCatRef.current, searchQueryRef.current);
   }, [channelPoolConfigs, refreshFlyout]);
 
+  // Refresh sibling-script dropdowns whenever handle scripts change
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    for (const blk of ws.getAllBlocks(false)) {
+      for (const input of blk.inputList) {
+        for (const field of input.fieldRow) {
+          if (field instanceof ScriptNameFieldDropdown) {
+            field.refreshFromWorkspace();
+          }
+        }
+      }
+    }
+  }, [compileContext.handleScripts]);
+
   // Sync category, search query, enabled capabilities, or extension categories to flyout
   useEffect(() => {
-    setActiveProjectCapabilities(enabledCapabilities);
     const allIds = new Set(orderedCategories.map((c) => c.id));
     if (!allIds.has(activeCat)) {
       setActiveCat('print');

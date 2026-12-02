@@ -43,6 +43,8 @@ export class ChannelIdFieldDropdown extends Blockly.FieldDropdown {
         self.pendingValue ?? self.getValue(),
         self.defaultCount,
         self.maxCount,
+        true,
+        self.getSourceBlock()?.workspace ?? null,
       );
     });
 
@@ -51,6 +53,24 @@ export class ChannelIdFieldDropdown extends Blockly.FieldDropdown {
     this.poolLabel = poolLabel;
     this.defaultCount = defaultCount;
     this.maxCount = maxCount;
+  }
+
+  override setSourceBlock(block: Blockly.Block): void {
+    super.setSourceBlock(block);
+    this.refreshFromWorkspace();
+  }
+
+  /**
+   * Re-reads options & display label from the owning workspace's `WeakMap` context
+   * (automatically unwrapping Flyout `targetWorkspace` when inside the toolbox drawer).
+   */
+  refreshFromWorkspace(): void {
+    this.getOptions(false);
+    const cur = this.getValue();
+    if (typeof cur === 'string') {
+      this.doValueUpdate_(cur);
+    }
+    this.forceRerender();
   }
 
   protected override doClassValidation_(newValue?: string): string | null {

@@ -687,11 +687,12 @@ function registerSingleBlockInBlockly(
 
 function shouldExtractDispatchBranchesForEvent(
   hatSpec: ExtensionHatSpec,
+  workspace?: Blockly.Workspace | null,
 ): boolean {
   if (hatSpec.extractBranchFnPrefix) return true;
-  if (!isCurrentHandleScriptEntry()) return true;
-  const curId = getActiveHandleScriptId();
-  return getActiveHandleScripts().some(
+  if (!isCurrentHandleScriptEntry(workspace)) return true;
+  const curId = getActiveHandleScriptId(workspace);
+  return getActiveHandleScripts(workspace).some(
     (s) =>
       s.id !== curId &&
       (s.dispatchBranches ?? []).some((b) => b.eventName === hatSpec.eventName),
@@ -712,8 +713,8 @@ function registerPackIntoBackend(
           section,
           block: b,
           hat,
-          shouldExtractBranches: () =>
-            shouldExtractDispatchBranchesForEvent(hat),
+          shouldExtractBranches: (ws) =>
+            shouldExtractDispatchBranchesForEvent(hat, ws),
         });
       } else {
         adapter.registerExtensionBlock({ pack, section, block: b });
@@ -901,15 +902,16 @@ class ExtensionRegistry {
   /**
    * Synchronizes the currently active project's embedded packs into Blockly & all registered backends.
    * Restores global definitions for any previously overridden IDs, then applies project-local overrides.
+   * Returns `true` when the active local pack set actually changed.
    */
-  setActiveProjectLocalPacks(localPacks: PolyExtensionPack[] = []): void {
+  setActiveProjectLocalPacks(localPacks: PolyExtensionPack[] = []): boolean {
     this.ensureInitialized();
     const prevList = Array.from(this.activeLocalPacks.values());
     if (
       prevList.length === localPacks.length &&
       prevList.every((p, idx) => p === localPacks[idx])
     ) {
-      return;
+      return false;
     }
     const prevOverriddenIds = Array.from(this.activeLocalPacks.keys());
     const nextLocalIds = new Set(localPacks.map((p) => p.id));
@@ -933,6 +935,7 @@ class ExtensionRegistry {
         this.attachedBackends.values(),
       );
     }
+    return true;
   }
 
   /**

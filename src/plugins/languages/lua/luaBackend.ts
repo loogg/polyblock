@@ -579,7 +579,9 @@ export function registerLuaBlockGenerators(): void {
       (orig: typeof origLuaDefReturn) =>
       (block: Blockly.Block, generator: typeof luaGenerator) => {
         const rawName = String(block.getFieldValue('NAME') || '').trim();
-        const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
+        const sharedFnSet = new Set(
+          getActiveHandleSharedFunctions(block.workspace) ?? [],
+        );
         const isSharedFn = sharedFnSet.has(rawName);
         if (isSharedFn && !codegenContext.compilingSharedModule) {
           // Cross-file shared function is emitted centrally inside `shared.lua`
@@ -626,7 +628,9 @@ export function registerLuaBlockGenerators(): void {
       const out = origLuaCallNoReturn(block, generator);
       const call = block as Blockly.Block & { getProcedureCall?: () => string };
       const rawName = call.getProcedureCall?.()?.trim() ?? '';
-      const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
+      const sharedFnSet = new Set(
+        getActiveHandleSharedFunctions(block.workspace) ?? [],
+      );
       if (rawName && sharedFnSet.has(rawName) && typeof out === 'string') {
         const modName = codegenContext.sharedModuleName || 'shared';
         const sharedFnIdent = resolveSharedFnIdent(rawName);
@@ -647,7 +651,9 @@ export function registerLuaBlockGenerators(): void {
       const out = origLuaCallReturn(block, generator);
       const call = block as Blockly.Block & { getProcedureCall?: () => string };
       const rawName = call.getProcedureCall?.()?.trim() ?? '';
-      const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
+      const sharedFnSet = new Set(
+        getActiveHandleSharedFunctions(block.workspace) ?? [],
+      );
       if (rawName && sharedFnSet.has(rawName) && Array.isArray(out)) {
         const modName = codegenContext.sharedModuleName || 'shared';
         const sharedFnIdent = resolveSharedFnIdent(rawName);
@@ -1156,7 +1162,7 @@ export class LuaBackendAdapter extends BaseScriptBackend<LuaDebugMeta> {
         .filter((top) => top.type === b.type && !top.isShadow() && top.isEnabled());
       if (matchingHats.length === 0) return '';
 
-      if (shouldExtractBranches()) {
+      if (shouldExtractBranches(block.workspace)) {
         const extracted = this.resolveExtractedHatBranches(
           matchingHats,
           hatSpec,

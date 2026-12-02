@@ -119,6 +119,7 @@ export function formatTemplateModifier(
   poolKey: string,
   poolPrefix: string,
   poolDefault: number,
+  workspace?: Blockly.Workspace | null,
 ): string {
   if (mod === 'json') {
     return JSON.stringify(rawValue);
@@ -148,16 +149,18 @@ export function formatTemplateModifier(
   if (mod === 'channel_comment') {
     const dialect = getLanguageDialect(lang);
     const tid = Math.trunc(Number(rawValue || 0));
-    const alias = getActiveChannelPoolConfig(poolKey, poolDefault).aliases[
-      String(tid)
-    ];
+    const alias = getActiveChannelPoolConfig(
+      poolKey,
+      poolDefault,
+      workspace,
+    ).aliases[String(tid)];
     return alias ? `${dialect.lineCommentPrefix}${poolPrefix}${tid}: ${alias}` : '';
   }
   if (mod === 'channel_label') {
     const tid = Math.trunc(Number(rawValue || 0));
     return formatChannelLabel(
       tid,
-      getActiveChannelPoolConfig(poolKey, poolDefault),
+      getActiveChannelPoolConfig(poolKey, poolDefault, workspace),
       poolPrefix,
     );
   }
@@ -212,6 +215,7 @@ export function renderExtensionTemplate(
         poolKey,
         poolPrefix,
         poolDefault,
+        block.workspace,
       );
     },
   );

@@ -28,6 +28,7 @@
 +------------------------------------------------------------------------------+
 |            Layer 0 · 通用编程内核 (src/core/blocks + src/core/projects)       |
 |  - MicroZelosRenderer + Light/Dark Theme + 10 个核心积木分类 (10..90，含字典) |
+|  - WeakMap<Blockly.Workspace, Context> 按画布实例隔离（零渲染期全局副作用）  |
 |  - 三层工程树: Project -> RuntimeHandle -> ProjectScript (含只读 shared 模块)  |
 |  - 3 级变量作用域 (共享/文件全局/提升局部) + 纯循环局部隔离 + 2 级函数作用域   |
 +---------------------------------------+--------------------------------------+
@@ -107,7 +108,7 @@
 
 ## 4. 多语言插件边界与运行器
 
-- **`LanguagePlugin` 物理外置与单向无环注册（`src/plugins/languages/` → `backendRegistry` → `extensionRegistry` / `RunnerManager`）**：每种语言的方言、代码生成后端与可选沙箱 Worker 独立高内聚于 `src/plugins/languages/<lang>/`（`src/core/` 与 `src/workers/` 零具体语言文件、零反向 import `src/plugins/`）。`backendRegistry` 保持单向无环叶节点，下游通过 `onAdapterLifecycle` / `onPluginChange` 响应式订阅；应用入口 [`src/main.tsx`](../../src/main.tsx) 通过 [`registerDefaultLanguagePlugins`](../../src/plugins/languages/index.ts) 主动注册出厂插件，全语言插件平权，第三方或未来新语言只需新增独立插件目录并调用 `backendRegistry.registerPlugin(plugin)` 即可接入全链路（无运行器的仅导出型语言自动优雅降级）。
+- **`LanguagePlugin` 物理外置与单向无环注册（`src/plugins/languages/` → `backendRegistry` → `extensionRegistry` / `RunnerManager`）**：每种语言的方言、代码生成后端与可选沙箱 Worker 独立高内聚于 `src/plugins/languages/<lang>/`（`src/core/` 与 `src/workers/` 零具体语言文件、零反向 import `src/plugins/`）。`backendRegistry` 保持单向无环叶节点，下游通过 `onAdapterLifecycle` / `onPluginChange` 响应式订阅；应用入口 [`src/main.tsx`](../../src/main.tsx) 通过 [`registerDefaultLanguagePlugins`](../../src/plugins/languages/index.ts) 主动注册出厂插件，全语言插件平权，第三方或未来新语言只需新增独立插件目录并调用 `backendRegistry.registerPlugin(plugin)` 即可接入全链路（无运行器的仅导出型语言自动优雅降级；导入外部工程时依据 `backendRegistry.has()` 动态拦截未安装语言插件并列出当前已安装语言）。
 
 ## 5. 静态部署约束（GitHub Pages）
 

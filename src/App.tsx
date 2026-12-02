@@ -151,7 +151,8 @@ export function App() {
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2400);
+    const duration = msg.length > 36 ? 4800 : 2400;
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), duration);
   }, []);
 
   const navigateTo = useCallback((page: PageId) => {
@@ -553,6 +554,7 @@ export function App() {
                           : '运行中 · 画布只读'
                     }
                     breakpoints={breakpoints}
+                    compileContext={extActions.liveCompileContext}
                     enabledCapabilities={activeProject.enabledCapabilities}
                     extraCategories={extActions.extraCategories}
                     channelPoolConfigs={extActions.activeChannelPoolConfigs}

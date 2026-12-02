@@ -14,7 +14,10 @@ import {
   type HandleSharedModuleResult,
 } from '../backends/sharedModule';
 import type { GeneratedCodeResult } from '../backends/types';
-import type { CompileContext } from '../blocks/workspaceContextBridge';
+import {
+  bindWorkspaceContext,
+  type CompileContext,
+} from '../blocks/workspaceContextBridge';
 import {
   resolveProjectModules,
   type ModuleResolutionResult,
@@ -74,6 +77,40 @@ export interface HandleCompiledArtifacts {
   timerPoolKey: string | null;
 }
 
+export function buildScriptCompileContext(
+  project: ProjectModel,
+  handle: RuntimeHandle,
+  script: ProjectScript,
+): CompileContext {
+  const channelPools = extensionRegistry
+    .getChannelPools(project.enabledCapabilities, project.localExtensions)
+    .map((entry) => entry.pool);
+  const channelPoolConfigs = getAllHandleChannelPoolConfigs(
+    handle,
+    channelPools,
+  );
+  const handleScripts = buildHandleScriptsMeta(handle);
+  const sharedVariables = collectHandleSharedVariableNames(handle);
+  const modRes = resolveProjectModules({
+    enabledCapabilities: project.enabledCapabilities,
+    localExtensions: project.localExtensions,
+    handleScripts: handle.scripts.map((s) => ({
+      scriptId: s.id,
+      scriptName: s.name,
+    })),
+  });
+  return {
+    channelPoolConfigs,
+    enabledCapabilities: project.enabledCapabilities,
+    handleScripts,
+    currentScriptId: script.id,
+    sharedVariables,
+    scriptVarInitials: script.variableInitialValues ?? {},
+    sharedFunctions: handle.sharedFunctions ?? [],
+    moduleConflicts: modRes.conflicts,
+  };
+}
+
 export function compileScriptHeadless(
   workspaceJson: Record<string, unknown>,
   language: ScriptLanguageId,
@@ -81,6 +118,9 @@ export function compileScriptHeadless(
 ): HeadlessCompileResult {
   const ws = new Blockly.Workspace();
   try {
+    if (context) {
+      bindWorkspaceContext(ws, context);
+    }
     Blockly.serialization.workspaces.load(workspaceJson, ws);
     const res = backendRegistry.get(language).generate(ws, context);
     return {

@@ -108,7 +108,7 @@ export function analyzeWorkspaceDiagnostics(
   const diagnostics: DiagnosticItem[] = [];
 
   // 0. Project-wide same-tier moduleName conflict checks (always surface even on empty scripts)
-  for (const conflict of getActiveModuleConflicts()) {
+  for (const conflict of getActiveModuleConflicts(workspace)) {
     diagnostics.push({
       id: conflict.id,
       severity: 'error',
@@ -127,8 +127,8 @@ export function analyzeWorkspaceDiagnostics(
   // 1. Unified `hat.mode === 'singleton'` check across ALL hats (including core `poly_on_start`):
   //    - Singleton hats are ONLY allowed in the handle's entry script (`main`)
   //    - Duplicate singleton hats in the same script are `error`
-  const isEntryScript = isCurrentHandleScriptEntry();
-  const handleScriptsAll = getActiveHandleScripts();
+  const isEntryScript = isCurrentHandleScriptEntry(workspace);
+  const handleScriptsAll = getActiveHandleScripts(workspace);
   const entryScriptName =
     handleScriptsAll.find((s) => s.isEntry)?.name ?? 'main';
   const seenSingletons = new Map<string, number>();
@@ -209,8 +209,10 @@ export function analyzeWorkspaceDiagnostics(
   }
 
   // 4. Unified pack/capability gating, non-blocking callback checks & channel pool OOB diagnostics
-  const activeCaps = getActiveProjectCapabilities();
-  const activeSharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
+  const activeCaps = getActiveProjectCapabilities(workspace);
+  const activeSharedFnSet = new Set(
+    getActiveHandleSharedFunctions(workspace) ?? [],
+  );
   const externalAsyncSharedFns = new Set<string>();
   for (const s of handleScriptsAll) {
     for (const fn of s.declaredFunctions ?? []) {
@@ -358,6 +360,7 @@ export function analyzeWorkspaceDiagnostics(
           const poolCfg = getActiveChannelPoolConfig(
             pool.configKey,
             pool.defaultCount,
+            workspace,
           );
           const cid = Math.trunc(Number(blk.getFieldValue(fieldName) ?? 0));
           if (!Number.isInteger(cid) || cid < 0 || cid >= poolCfg.count) {
@@ -378,8 +381,8 @@ export function analyzeWorkspaceDiagnostics(
   //    - Globally unique lifecycle hats (`on_start`, `on_stop`, `on_run`, and any singleton hat) across ALL sibling scripts
   //    - Global callback collision check (`on_timer`, `on_button`, etc.) across ALL sibling scripts
   //    - Missing sibling script check for `poly_require_script`
-  const handleScripts = getActiveHandleScripts();
-  const currentScriptId = getActiveHandleScriptId();
+  const handleScripts = getActiveHandleScripts(workspace);
+  const currentScriptId = getActiveHandleScriptId(workspace);
   if (handleScripts.length > 0) {
     const siblings = handleScripts.filter((s) => s.id !== currentScriptId);
     const siblingByName = new Map(siblings.map((s) => [s.name, s]));
@@ -496,8 +499,8 @@ export function analyzeWorkspaceDiagnostics(
     }
 
     // 6. Cross-file shared custom function collision, isolation & dangling call checks
-    const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
-    const sharedVarSet = new Set(getActiveHandleSharedVariables() ?? []);
+    const sharedFnSet = new Set(getActiveHandleSharedFunctions(workspace) ?? []);
+    const sharedVarSet = new Set(getActiveHandleSharedVariables(workspace) ?? []);
     const varMap = workspace.getVariableMap();
     if (sharedFnSet.size > 0) {
       for (const top of enabledTopBlocks) {

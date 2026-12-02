@@ -269,7 +269,7 @@ export function registerPythonBlockGenerators(): void {
     origInit(workspace);
     const sharedIdents = codegenContext.sharedVarIdents;
     const usedIdents = codegenContext.usedVarIdents;
-    const scriptInitials = getActiveScriptVarInitials();
+    const scriptInitials = getActiveScriptVarInitials(workspace);
     const identToVarName = new Map<string, string>();
     for (const v of workspace.getVariableMap().getAllVariables()) {
       identToVarName.set(pythonGenerator.getVariableName(v.getId()), v.getName());
@@ -598,7 +598,9 @@ export function registerPythonBlockGenerators(): void {
       (orig: typeof origDefReturn) =>
       (block: Blockly.Block, generator: typeof pythonGenerator) => {
         const rawName = String(block.getFieldValue('NAME') || '').trim();
-        const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
+        const sharedFnSet = new Set(
+          getActiveHandleSharedFunctions(block.workspace) ?? [],
+        );
         const isSharedFn = sharedFnSet.has(rawName);
         if (isSharedFn && !codegenContext.compilingSharedModule) {
           return null;
@@ -707,7 +709,9 @@ export function registerPythonBlockGenerators(): void {
       arguments_?: string[];
     };
     const rawName = call.getProcedureCall?.()?.trim() ?? '';
-    const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
+    const sharedFnSet = new Set(
+      getActiveHandleSharedFunctions(block.workspace) ?? [],
+    );
     const isShared = Boolean(rawName && sharedFnSet.has(rawName));
     const fnIdent = isShared
       ? resolveSharedFnIdent(rawName)
@@ -725,7 +729,9 @@ export function registerPythonBlockGenerators(): void {
       arguments_?: string[];
     };
     const rawName = call.getProcedureCall?.()?.trim() ?? '';
-    const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
+    const sharedFnSet = new Set(
+      getActiveHandleSharedFunctions(block.workspace) ?? [],
+    );
     const isShared = Boolean(rawName && sharedFnSet.has(rawName));
     const fnIdent = isShared
       ? resolveSharedFnIdent(rawName)
@@ -1256,7 +1262,7 @@ export class PythonBackendAdapter extends BaseScriptBackend<void> {
         .filter((top) => top.type === b.type && !top.isShadow() && top.isEnabled());
       if (matchingHats.length === 0) return '';
 
-      if (shouldExtractBranches()) {
+      if (shouldExtractBranches(block.workspace)) {
         const extracted = this.resolveExtractedHatBranches(
           matchingHats,
           hatSpec,

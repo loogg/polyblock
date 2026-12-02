@@ -4,10 +4,11 @@ import type {
   VariableInitialValue,
 } from '../../types/project';
 import {
+  bindWorkspaceContext,
   getActiveHandleScripts,
   getActiveHandleSharedFunctions,
   getActiveScriptVarInitials,
-  withCompileContext,
+  withWorkspaceCompileContext,
   type ActiveHandleScriptMeta,
 } from '../blocks/workspaceContextBridge';
 import {
@@ -117,7 +118,7 @@ export interface DebugAssemblyInput<TDebugMeta> {
 
 /**
  * Abstract template-method base class encapsulating PolyBlock's shared 2-pass compile pipeline:
- *   `withCompileContext` -> `resolveHandleSharedInfo` -> variable/scope pre-analysis ->
+ *   `withWorkspaceCompileContext` -> `resolveHandleSharedInfo` -> variable/scope pre-analysis ->
  *   Pass 1 clean generation + `extractSourceMap` -> Pass 2 instrumented debug generation +
  *   `moduleDebugCode` assembly + `analyzeWorkspaceDiagnostics`, plus shared-procedure compilation
  *   and declarative `.polyext.json` statement/value block registration.
@@ -377,7 +378,7 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
     workspace: Blockly.Workspace,
     context?: CompileContext,
   ): GeneratedCodeResult {
-    return withCompileContext(context, () => {
+    return withWorkspaceCompileContext(workspace, context, () => {
       this.ensureGeneratorsRegistered();
       const generator = this.getGenerator();
       const prevPrefix = generator.STATEMENT_PREFIX;
@@ -385,10 +386,17 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
 
       const eventDriven = isEventDrivenWorkspace(workspace);
       const keepAliveExternal = hasExternalKeepAliveHat(workspace);
-      const handleScripts = getActiveHandleScripts();
-      const sharedInfo = resolveHandleSharedInfo(handleScripts);
-      const sharedFnSet = new Set(getActiveHandleSharedFunctions() ?? []);
-      const scriptInitials = getActiveScriptVarInitials();
+      const handleScripts = getActiveHandleScripts(workspace);
+      const sharedInfo = resolveHandleSharedInfo(
+        handleScripts,
+        undefined,
+        undefined,
+        workspace,
+      );
+      const sharedFnSet = new Set(
+        getActiveHandleSharedFunctions(workspace) ?? [],
+      );
+      const scriptInitials = getActiveScriptVarInitials(workspace);
       const asyncFnNames = this.computeWorkspaceAsyncFunctions(
         workspace,
         handleScripts,
@@ -599,6 +607,9 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
     this.ensureGeneratorsRegistered();
     const generator = this.getGenerator();
     const ws = new Blockly.Workspace();
+    if (input.compileContext) {
+      bindWorkspaceContext(ws, input.compileContext);
+    }
     const isolatedJson: Record<string, unknown> = {
       blocks: {
         languageVersion: 0,

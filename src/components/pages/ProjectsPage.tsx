@@ -100,9 +100,7 @@ export function ProjectsPage({
       }
     } catch (err) {
       onNotify(
-        `导入失败：无效的工程文件 (${
-          err instanceof Error ? err.message : String(err)
-        })`,
+        `导入工程失败：${err instanceof Error ? err.message : String(err)}`,
       );
     }
   };

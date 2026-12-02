@@ -7,7 +7,7 @@ import { getSiblingScriptDropdownOptions } from './workspaceContextBridge';
 let blocksRegistered = false;
 
 /** Dynamic dropdown for sibling scripts inside the active handle (preserves serialized names cleanly). */
-class ScriptNameFieldDropdown extends Blockly.FieldDropdown {
+export class ScriptNameFieldDropdown extends Blockly.FieldDropdown {
   private pendingValue: string | null = null;
 
   constructor() {
@@ -15,8 +15,31 @@ class ScriptNameFieldDropdown extends Blockly.FieldDropdown {
       const self = this as ScriptNameFieldDropdown;
       return getSiblingScriptDropdownOptions(
         self.pendingValue ?? self.getValue() ?? undefined,
+        self.getSourceBlock()?.workspace ?? null,
       );
     });
+  }
+
+  override setSourceBlock(block: Blockly.Block): void {
+    super.setSourceBlock(block);
+    this.refreshFromWorkspace();
+  }
+
+  refreshFromWorkspace(): void {
+    const opts = this.getOptions(false);
+    const cur = this.getValue();
+    const firstOpt = opts[0];
+    if (
+      !cur &&
+      Array.isArray(firstOpt) &&
+      typeof firstOpt[1] === 'string' &&
+      firstOpt[1]
+    ) {
+      this.doValueUpdate_(firstOpt[1]);
+    } else if (typeof cur === 'string') {
+      this.doValueUpdate_(cur);
+    }
+    this.forceRerender();
   }
 
   protected override doClassValidation_(newValue?: string): string | null {

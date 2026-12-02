@@ -1,6 +1,7 @@
 import type * as Blockly from 'blockly';
 import {
   useCallback,
+  useLayoutEffect,
   useMemo,
   useState,
   type Dispatch,
@@ -12,13 +13,8 @@ import { buildHandleScriptsMeta } from '../core/backends/eventMode';
 import { buildHandleSharedModule } from '../core/backends/sharedModule';
 import type { GeneratedCodeResult } from '../core/backends/types';
 import {
-  setActiveChannelPoolConfigs,
-  setActiveHandleScripts,
-  setActiveHandleSharedFunctions,
-  setActiveHandleSharedVariables,
-  setActiveModuleConflicts,
-  setActiveProjectCapabilities,
-  setActiveScriptVarInitials,
+  patchWorkspaceContext,
+  type CompileContext,
 } from '../core/blocks/workspaceContextBridge';
 import { targetProfileRegistry } from '../core/capabilities/registry';
 import {
@@ -136,16 +132,38 @@ export function useExtensionActions({
     [activeHandle],
   );
 
-  // Synchronously sync active project/handle/script context into the Blockly bridge
-  // during render so field dropdowns, toolbox builders, and code generators read fresh state.
-  setActiveChannelPoolConfigs(activeChannelPoolConfigs);
-  setActiveProjectCapabilities(activeProject.enabledCapabilities);
-  setActiveHandleSharedVariables(activeHandleSharedVarNames);
-  setActiveScriptVarInitials(activeScript.variableInitialValues ?? {});
-  setActiveHandleSharedFunctions(activeHandle.sharedFunctions ?? []);
-  setActiveHandleScripts(activeHandleScriptMetas, activeScript.id);
-  setActiveModuleConflicts(activeModuleResolution.conflicts);
-  extensionRegistry.setActiveProjectLocalPacks(activeProject.localExtensions ?? []);
+  const liveCompileContext = useMemo<CompileContext>(
+    () => ({
+      channelPoolConfigs: activeChannelPoolConfigs,
+      enabledCapabilities: activeProject.enabledCapabilities,
+      handleScripts: activeHandleScriptMetas,
+      currentScriptId: activeScript.id,
+      sharedVariables: activeHandleSharedVarNames,
+      scriptVarInitials: activeScript.variableInitialValues ?? {},
+      sharedFunctions: activeHandle.sharedFunctions ?? [],
+      moduleConflicts: activeModuleResolution.conflicts,
+    }),
+    [
+      activeChannelPoolConfigs,
+      activeProject.enabledCapabilities,
+      activeHandleScriptMetas,
+      activeScript.id,
+      activeHandleSharedVarNames,
+      activeScript.variableInitialValues,
+      activeHandle.sharedFunctions,
+      activeModuleResolution.conflicts,
+    ],
+  );
+
+  // Synchronize project-local extension overrides outside render (StrictMode pure).
+  useLayoutEffect(() => {
+    const changed = extensionRegistry.setActiveProjectLocalPacks(
+      activeProject.localExtensions ?? [],
+    );
+    if (changed) {
+      setExtRevision((r) => r + 1);
+    }
+  }, [activeProject.localExtensions]);
 
   const activeSharedModule = useMemo(
     () =>
@@ -205,6 +223,7 @@ export function useExtensionActions({
       proj: ProjectModel,
       enabledCapabilities: string[],
       localExtensions: PolyExtensionPack[] | undefined,
+      extraPatch?: Partial<CompileContext>,
     ) => {
       const curHandle = getActiveHandle(proj);
       const modRes = resolveProjectModules({
@@ -215,9 +234,15 @@ export function useExtensionActions({
           scriptName: s.name,
         })),
       });
-      setActiveModuleConflicts(modRes.conflicts);
       const ws = workbenchRef.current?.getWorkspace();
-      if (ws) regenerateFromWorkspace(ws, languageRef.current);
+      if (ws) {
+        patchWorkspaceContext(ws, {
+          ...extraPatch,
+          enabledCapabilities,
+          moduleConflicts: modRes.conflicts,
+        });
+        regenerateFromWorkspace(ws, languageRef.current);
+      }
     },
     [languageRef, regenerateFromWorkspace, workbenchRef],
   );
@@ -242,7 +267,6 @@ export function useExtensionActions({
       );
 
       if (projectId === activeProjectIdRef.current) {
-        setActiveProjectCapabilities(nextCapabilities);
         syncModuleConflictsAndRegenerate(
           curProj,
           nextCapabilities,
@@ -292,7 +316,6 @@ export function useExtensionActions({
 
         if (projectId === activeProjectIdRef.current) {
           extensionRegistry.setActiveProjectLocalPacks(nextLocal);
-          setActiveProjectCapabilities(nextCaps);
           syncModuleConflictsAndRegenerate(curProj, nextCaps, nextLocal);
         }
 
@@ -339,7 +362,6 @@ export function useExtensionActions({
 
       if (projectId === activeProjectIdRef.current) {
         extensionRegistry.setActiveProjectLocalPacks(nextLocal);
-        setActiveProjectCapabilities(nextCaps);
         syncModuleConflictsAndRegenerate(curProj, nextCaps, nextLocal);
       }
 
@@ -531,14 +553,15 @@ export function useExtensionActions({
         const nextPools = extensionRegistry
           .getChannelPools(profile.capabilities, curProj.localExtensions)
           .map((entry) => entry.pool);
-        setActiveChannelPoolConfigs(
-          getAllHandleChannelPoolConfigs(getActiveHandle(curProj), nextPools),
+        const nextPoolConfigs = getAllHandleChannelPoolConfigs(
+          getActiveHandle(curProj),
+          nextPools,
         );
-        setActiveProjectCapabilities(profile.capabilities);
         syncModuleConflictsAndRegenerate(
           curProj,
           profile.capabilities,
           curProj.localExtensions,
+          { channelPoolConfigs: nextPoolConfigs },
         );
       }
 
@@ -622,7 +645,6 @@ export function useExtensionActions({
             updatedAt: new Date().toISOString(),
           })),
         );
-        setActiveProjectCapabilities(nextCaps);
         syncModuleConflictsAndRegenerate(
           curProj,
           nextCaps,
@@ -673,7 +695,6 @@ export function useExtensionActions({
               },
         ),
       }));
-      setActiveProjectCapabilities(nextCaps);
       syncModuleConflictsAndRegenerate(
         curProj,
         nextCaps,
@@ -726,7 +747,6 @@ export function useExtensionActions({
       nextActiveCaps.length > 0 || curProj.enabledCapabilities.length === 0
         ? nextActiveCaps
         : curProj.enabledCapabilities;
-    setActiveProjectCapabilities(effectiveCaps);
     syncModuleConflictsAndRegenerate(
       curProj,
       effectiveCaps,
@@ -738,6 +758,7 @@ export function useExtensionActions({
   return {
     extRevision,
     profileRevision,
+    liveCompileContext,
     allExtensionPacks,
     allTargetProfiles,
     extraCategories,

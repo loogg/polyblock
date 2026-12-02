@@ -1,4 +1,5 @@
 import {
+  backendRegistry,
   normalizeLanguageId,
   stripScriptExtension,
 } from '../backends/registry';
@@ -30,6 +31,7 @@ import type {
   ProjectModel,
   ProjectScript,
   RuntimeHandle,
+  ScriptLanguageId,
   TargetProfile,
   VariableInitialValue,
   WorkspaceStoreState,
@@ -594,6 +596,38 @@ function normalizeLoadedV3Project(raw: Record<string, unknown>): ProjectModel {
   };
 }
 
+function formatInstalledLanguagesSummary(): string {
+  const dialects = backendRegistry.listDialects();
+  if (dialects.length === 0) return '无';
+  return dialects.map((d) => `${d.displayName} (${d.id})`).join('、');
+}
+
+function resolveImportedProjectLanguage(
+  rawLanguage: unknown,
+  targetProfileId: string,
+): ScriptLanguageId {
+  if (rawLanguage === undefined || rawLanguage === null) {
+    const profile = targetProfileRegistry.tryGet(targetProfileId);
+    return normalizeLanguageId(profile?.defaultLanguage);
+  }
+  if (typeof rawLanguage !== 'string') {
+    throw new Error(
+      `工程文件 language 字段格式无效（期望字符串，实际为 ${typeof rawLanguage}）`,
+    );
+  }
+  const trimmed = rawLanguage.trim();
+  if (!trimmed) {
+    const profile = targetProfileRegistry.tryGet(targetProfileId);
+    return normalizeLanguageId(profile?.defaultLanguage);
+  }
+  if (!backendRegistry.has(trimmed)) {
+    throw new Error(
+      `工程目标语言「${trimmed}」未安装对应语言插件，无法导入（当前已安装：${formatInstalledLanguagesSummary()}）`,
+    );
+  }
+  return trimmed;
+}
+
 export function parseImportedProject(
   raw: unknown,
   fallbackName: string,
@@ -609,6 +643,13 @@ export function parseImportedProject(
     throw new Error('仅支持 PolyBlock v3 工程格式（缺少 version: 3 或 handles 数据）');
   }
 
+  const targetProfileId =
+    typeof obj.targetProfileId === 'string' && obj.targetProfileId.trim()
+      ? obj.targetProfileId
+      : targetProfileRegistry.getDefaultProfileId();
+
+  const language = resolveImportedProjectLanguage(obj.language, targetProfileId);
+
   const rawHandles = obj.handles as Array<Record<string, unknown>>;
   const { handles, handleIdMap } = normalizeProjectHandles(rawHandles, now, true);
 
@@ -621,11 +662,6 @@ export function parseImportedProject(
     ? obj.enabledCapabilities.filter((c): c is string => typeof c === 'string')
     : [];
 
-  const targetProfileId =
-    typeof obj.targetProfileId === 'string' && obj.targetProfileId.trim()
-      ? obj.targetProfileId
-      : targetProfileRegistry.getDefaultProfileId();
-
   return {
     format: 'polyblock-project',
     version: 3,
@@ -635,7 +671,7 @@ export function parseImportedProject(
       existingProjectNames,
     ),
     description: typeof obj.description === 'string' ? obj.description : undefined,
-    language: normalizeLanguageId(obj.language),
+    language,
     targetProfileId,
     enabledCapabilities,
     localExtensions: [],

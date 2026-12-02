@@ -16,18 +16,14 @@ import { buildHandleScriptsMeta } from '../core/backends/eventMode';
 import { backendRegistry } from '../core/backends/registry';
 import type { GeneratedCodeResult } from '../core/backends/types';
 import {
+  bindWorkspaceContext,
   DEFAULT_CHANNEL_COUNT,
   normalizeChannelPoolConfig,
-  setActiveChannelPoolConfig,
-  setActiveChannelPoolConfigs,
-  setActiveHandleScripts,
-  setActiveHandleSharedFunctions,
-  setActiveHandleSharedVariables,
-  setActiveModuleConflicts,
-  setActiveProjectCapabilities,
-  setActiveScriptVarInitials,
+  patchWorkspaceChannelPoolConfig,
+  patchWorkspaceContext,
   type ChannelAliasPromptRequest,
 } from '../core/blocks/workspaceContextBridge';
+import { buildScriptCompileContext } from '../core/compiler/handleBuilder';
 import {
   buildProjectTargetBundle,
   buildSingleHandleTargetBundle,
@@ -64,7 +60,6 @@ import {
   getActiveHandle,
   getActiveProject,
   getActiveScript,
-  getAllHandleChannelPoolConfigs,
   getHandleChannelPoolConfig,
   getProjectHandleLimitStatus,
   instantiateProjectFromTemplate,
@@ -271,27 +266,8 @@ export function useProjectStore({
       const nextHandle = getActiveHandle(nextProj);
       const nextScript = getActiveScript(nextHandle);
       extensionRegistry.setActiveProjectLocalPacks(nextProj.localExtensions ?? []);
-      const nextPools = extensionRegistry
-        .getChannelPools(nextProj.enabledCapabilities, nextProj.localExtensions)
-        .map((entry) => entry.pool);
-      setActiveChannelPoolConfigs(
-        getAllHandleChannelPoolConfigs(nextHandle, nextPools),
-      );
-      setActiveProjectCapabilities(nextProj.enabledCapabilities);
       const sharedVarNames = collectHandleSharedVariableNames(nextHandle);
-      setActiveHandleSharedVariables(sharedVarNames);
-      setActiveScriptVarInitials(nextScript.variableInitialValues ?? {});
-      setActiveHandleSharedFunctions(nextHandle.sharedFunctions ?? []);
-      setActiveHandleScripts(buildHandleScriptsMeta(nextHandle), nextScript.id);
-      const nextModRes = resolveProjectModules({
-        enabledCapabilities: nextProj.enabledCapabilities,
-        localExtensions: nextProj.localExtensions,
-        handleScripts: nextHandle.scripts.map((s) => ({
-          scriptId: s.id,
-          scriptName: s.name,
-        })),
-      });
-      setActiveModuleConflicts(nextModRes.conflicts);
+      const nextCtx = buildScriptCompileContext(nextProj, nextHandle, nextScript);
 
       activeProjectIdRef.current = nextProj.id;
       activeHandleIdRef.current = nextHandle.id;
@@ -308,8 +284,11 @@ export function useProjectStore({
         nextScript.workspace,
         sharedVarNames,
       );
-      workbenchRef.current?.loadWorkspaceJson(syncedWorkspace);
       const ws = workbenchRef.current?.getWorkspace();
+      if (ws) {
+        bindWorkspaceContext(ws, nextCtx);
+      }
+      workbenchRef.current?.loadWorkspaceJson(syncedWorkspace);
       if (ws) {
         regenerateFromWorkspace(ws, nextProj.language);
       }
@@ -345,12 +324,15 @@ export function useProjectStore({
         : null;
       const keptNotice = previewRes?.keptInSiblings ?? [];
 
-      if (nextSharedNames !== null && previewRes) {
-        setActiveHandleSharedVariables(nextSharedNames);
+      const ws = workbenchRef.current?.getWorkspace();
+      if (ws && nextSharedNames !== null && previewRes) {
         const nextActiveScr = previewRes.handle.scripts.find((s) => s.id === scrId);
-        if (nextActiveScr) {
-          setActiveScriptVarInitials(nextActiveScr.variableInitialValues ?? {});
-        }
+        patchWorkspaceContext(ws, {
+          sharedVariables: nextSharedNames,
+          ...(nextActiveScr
+            ? { scriptVarInitials: nextActiveScr.variableInitialValues ?? {} }
+            : {}),
+        });
       }
 
       setStore((prev) =>
@@ -366,7 +348,6 @@ export function useProjectStore({
         ),
       );
 
-      const ws = workbenchRef.current?.getWorkspace();
       if (ws) regenerateFromWorkspace(ws, languageRef.current);
       workbenchRef.current?.refreshToolbox();
 
@@ -415,7 +396,6 @@ export function useProjectStore({
         ? prevFns.filter((n) => n !== trimmed)
         : [...prevFns, trimmed];
 
-      setActiveHandleSharedFunctions(nextFns);
       setStore((prev) =>
         updateProjectById(prev, projId, (proj) =>
           updateHandleById(proj, hdlId, (hdl) => ({
@@ -426,7 +406,10 @@ export function useProjectStore({
         ),
       );
       const ws = workbenchRef.current?.getWorkspace();
-      if (ws) regenerateFromWorkspace(ws, languageRef.current);
+      if (ws) {
+        patchWorkspaceContext(ws, { sharedFunctions: nextFns });
+        regenerateFromWorkspace(ws, languageRef.current);
+      }
       workbenchRef.current?.refreshToolbox();
       notify(
         wasShared
@@ -456,7 +439,10 @@ export function useProjectStore({
               ? prevFns
               : [...prevFns, trimmed];
 
-            setActiveHandleSharedFunctions(nextFns);
+            const ws = workbenchRef.current?.getWorkspace();
+            if (ws) {
+              patchWorkspaceContext(ws, { sharedFunctions: nextFns });
+            }
             setStore((prev) =>
               updateProjectById(prev, projId, (proj) =>
                 updateHandleById(proj, hdlId, (hdl) => ({
@@ -515,7 +501,6 @@ export function useProjectStore({
         nextFns = prevFns.filter((n) => n !== mutation.name);
       }
 
-      setActiveHandleSharedFunctions(nextFns);
       setStore((prev) =>
         updateProjectById(prev, projId, (proj) =>
           updateHandleById(proj, hdlId, (hdl) => ({
@@ -526,7 +511,10 @@ export function useProjectStore({
         ),
       );
       const ws = workbenchRef.current?.getWorkspace();
-      if (ws) regenerateFromWorkspace(ws, languageRef.current);
+      if (ws) {
+        patchWorkspaceContext(ws, { sharedFunctions: nextFns });
+        regenerateFromWorkspace(ws, languageRef.current);
+      }
       workbenchRef.current?.refreshToolbox();
     },
     [regenerateFromWorkspace, workbenchRef],
@@ -767,15 +755,18 @@ export function useProjectStore({
         projectId === activeProjectIdRef.current &&
         handleId === activeHandleIdRef.current
       ) {
-        setActiveChannelPoolConfig(
-          poolUpd.configKey,
-          poolUpd.config,
-          poolUpd.config.count,
-          poolUpd.min,
-          poolUpd.max,
-        );
         const ws = workbenchRef.current?.getWorkspace();
-        if (ws) regenerateFromWorkspace(ws, languageRef.current);
+        if (ws) {
+          patchWorkspaceChannelPoolConfig(
+            ws,
+            poolUpd.configKey,
+            poolUpd.config,
+            poolUpd.config.count,
+            poolUpd.min,
+            poolUpd.max,
+          );
+          regenerateFromWorkspace(ws, languageRef.current);
+        }
       }
     },
     [regenerateFromWorkspace, workbenchRef],
@@ -854,10 +845,6 @@ export function useProjectStore({
       setStore(nextStore);
       const nextProj = getActiveProject(nextStore);
       const nextHdl = getActiveHandle(nextProj);
-      setActiveHandleScripts(
-        buildHandleScriptsMeta(nextHdl),
-        activeScriptIdRef.current,
-      );
       const modRes = resolveProjectModules({
         enabledCapabilities: nextProj.enabledCapabilities,
         localExtensions: nextProj.localExtensions,
@@ -866,9 +853,15 @@ export function useProjectStore({
           scriptName: s.name,
         })),
       });
-      setActiveModuleConflicts(modRes.conflicts);
       const ws = workbenchRef.current?.getWorkspace();
-      if (ws) regenerateFromWorkspace(ws, languageRef.current);
+      if (ws) {
+        patchWorkspaceContext(ws, {
+          handleScripts: buildHandleScriptsMeta(nextHdl),
+          currentScriptId: activeScriptIdRef.current,
+          moduleConflicts: modRes.conflicts,
+        });
+        regenerateFromWorkspace(ws, languageRef.current);
+      }
     },
     [regenerateFromWorkspace, workbenchRef],
   );
@@ -907,12 +900,14 @@ export function useProjectStore({
       );
       setStore(nextStore);
       const nextHdl = getActiveHandle(getActiveProject(nextStore));
-      setActiveHandleScripts(
-        buildHandleScriptsMeta(nextHdl),
-        activeScriptIdRef.current,
-      );
       const ws = workbenchRef.current?.getWorkspace();
-      if (ws) regenerateFromWorkspace(ws, languageRef.current);
+      if (ws) {
+        patchWorkspaceContext(ws, {
+          handleScripts: buildHandleScriptsMeta(nextHdl),
+          currentScriptId: activeScriptIdRef.current,
+        });
+        regenerateFromWorkspace(ws, languageRef.current);
+      }
       notify('已设为当前句柄入口脚本 (★)');
     },
     [notify, regenerateFromWorkspace, workbenchRef],
@@ -943,10 +938,6 @@ export function useProjectStore({
       } else {
         const nextProj = getActiveProject(nextStore);
         const nextHdl = getActiveHandle(nextProj);
-        setActiveHandleScripts(
-          buildHandleScriptsMeta(nextHdl),
-          activeScriptIdRef.current,
-        );
         const modRes = resolveProjectModules({
           enabledCapabilities: nextProj.enabledCapabilities,
           localExtensions: nextProj.localExtensions,
@@ -955,9 +946,15 @@ export function useProjectStore({
             scriptName: s.name,
           })),
         });
-        setActiveModuleConflicts(modRes.conflicts);
         const ws = workbenchRef.current?.getWorkspace();
-        if (ws) regenerateFromWorkspace(ws, languageRef.current);
+        if (ws) {
+          patchWorkspaceContext(ws, {
+            handleScripts: buildHandleScriptsMeta(nextHdl),
+            currentScriptId: activeScriptIdRef.current,
+            moduleConflicts: modRes.conflicts,
+          });
+          regenerateFromWorkspace(ws, languageRef.current);
+        }
       }
       notify('已删除脚本');
     },

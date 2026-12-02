@@ -1,3 +1,4 @@
+import type * as Blockly from 'blockly';
 import type {
   ChannelPoolConfig,
   ScriptLanguageId,
@@ -67,9 +68,9 @@ export interface ActiveHandleScriptMeta {
 }
 
 /**
- * Explicit immutable compile context passed to `ScriptBackendAdapter.generate(workspace, ctx)`.
- * Scoped via `withCompileContext(ctx, fn)` so headless compilation, ZIP export, and multi-handle
- * pre-run checks execute as pure, re-entrant passes without ever leaking mutable global state.
+ * Explicit immutable compile & UI context bound per `Blockly.Workspace` instance via `WeakMap`
+ * or passed to `ScriptBackendAdapter.generate(workspace, ctx)`.
+ * Eliminates cross-canvas contamination and React render-time global side effects.
  */
 export interface CompileContext {
   channelPoolConfigs?: Record<string, Partial<ChannelPoolConfig> | undefined>;
@@ -80,6 +81,17 @@ export interface CompileContext {
   scriptVarInitials?: Record<string, VariableInitialValue> | null;
   sharedFunctions?: string[] | null;
   moduleConflicts?: ModuleConflictItem[];
+}
+
+interface ResolvedWorkspaceContext {
+  channelPools: Map<string, ChannelPoolConfig>;
+  enabledCapabilities: string[] | null;
+  handleScripts: ActiveHandleScriptMeta[];
+  currentScriptId: string | null;
+  sharedVariables: string[] | null;
+  scriptVarInitials: Record<string, VariableInitialValue>;
+  sharedFunctions: string[] | null;
+  moduleConflicts: ModuleConflictItem[];
 }
 
 export function normalizeChannelPoolConfig(
@@ -114,139 +126,10 @@ export function normalizeChannelPoolConfig(
   return { count, aliases };
 }
 
-/**
- * Live workspace context bridge synced to the currently active Blockly canvas
- * (read by dynamic Blockly dropdown fields, toolbox flyout builders, and scoped compile passes).
- */
-const activeChannelPools = new Map<string, ChannelPoolConfig>();
-
-let activeCapabilities: string[] | null = null;
-let activeHandleScripts: ActiveHandleScriptMeta[] = [];
-let activeHandleScriptId: string | null = null;
-let activeHandleSharedVariables: string[] | null = null;
-let activeScriptVarInitials: Record<string, VariableInitialValue> = {};
-let activeHandleSharedFunctions: string[] | null = null;
-let activeModuleConflicts: ModuleConflictItem[] = [];
-
-/**
- * Executes `fn` with an explicit `CompileContext` applied cleanly for the duration of the call,
- * unconditionally restoring the previous canvas bridge state in `finally`.
- */
-export function withCompileContext<T>(
-  ctx: CompileContext | undefined,
-  fn: () => T,
-): T {
-  if (!ctx) return fn();
-
-  const prevPools = new Map<string, ChannelPoolConfig>();
-  for (const [k, v] of activeChannelPools.entries()) {
-    prevPools.set(k, { count: v.count, aliases: { ...v.aliases } });
-  }
-  const prevCaps = activeCapabilities ? [...activeCapabilities] : null;
-  const prevScripts = activeHandleScripts;
-  const prevScriptId = activeHandleScriptId;
-  const prevSharedVars = activeHandleSharedVariables
-    ? [...activeHandleSharedVariables]
-    : null;
-  const prevScriptVarInitials = { ...activeScriptVarInitials };
-  const prevSharedFns = activeHandleSharedFunctions
-    ? [...activeHandleSharedFunctions]
-    : null;
-  const prevConflicts = [...activeModuleConflicts];
-
-  try {
-    if (ctx.channelPoolConfigs !== undefined) {
-      setActiveChannelPoolConfigs(ctx.channelPoolConfigs);
-    }
-    if (ctx.enabledCapabilities !== undefined) {
-      setActiveProjectCapabilities(ctx.enabledCapabilities);
-    }
-    if (ctx.handleScripts !== undefined) {
-      setActiveHandleScripts(
-        ctx.handleScripts,
-        ctx.currentScriptId !== undefined ? ctx.currentScriptId : prevScriptId,
-      );
-    } else if (ctx.currentScriptId !== undefined) {
-      activeHandleScriptId = ctx.currentScriptId;
-    }
-    if (ctx.sharedVariables !== undefined) {
-      setActiveHandleSharedVariables(ctx.sharedVariables);
-    }
-    if (ctx.scriptVarInitials !== undefined) {
-      setActiveScriptVarInitials(ctx.scriptVarInitials);
-    }
-    if (ctx.sharedFunctions !== undefined) {
-      setActiveHandleSharedFunctions(ctx.sharedFunctions);
-    }
-    if (ctx.moduleConflicts !== undefined) {
-      setActiveModuleConflicts(ctx.moduleConflicts);
-    }
-    return fn();
-  } finally {
-    activeChannelPools.clear();
-    for (const [k, v] of prevPools.entries()) {
-      activeChannelPools.set(k, v);
-    }
-    activeCapabilities = prevCaps;
-    activeHandleScripts = prevScripts;
-    activeHandleScriptId = prevScriptId;
-    activeHandleSharedVariables = prevSharedVars;
-    activeScriptVarInitials = prevScriptVarInitials;
-    activeHandleSharedFunctions = prevSharedFns;
-    activeModuleConflicts = prevConflicts;
-  }
-}
-
-export function setActiveHandleSharedVariables(names: string[] | null): void {
-  activeHandleSharedVariables = names ? [...names] : null;
-}
-
-export function getActiveHandleSharedVariables(): string[] | null {
-  return activeHandleSharedVariables;
-}
-
-export function setActiveScriptVarInitials(
-  initials?: Record<string, VariableInitialValue> | null,
-): void {
-  activeScriptVarInitials = initials ? { ...initials } : {};
-}
-
-export function getActiveScriptVarInitials(): Record<
-  string,
-  VariableInitialValue
-> {
-  return activeScriptVarInitials;
-}
-
-export function setActiveHandleSharedFunctions(names: string[] | null): void {
-  activeHandleSharedFunctions = names ? [...names] : null;
-}
-
-export function getActiveHandleSharedFunctions(): string[] | null {
-  return activeHandleSharedFunctions;
-}
-
-export function setActiveModuleConflicts(conflicts: ModuleConflictItem[]): void {
-  activeModuleConflicts = [...conflicts];
-}
-
-export function getActiveModuleConflicts(): ModuleConflictItem[] {
-  return activeModuleConflicts;
-}
-
-export function setActiveProjectCapabilities(caps: string[] | null): void {
-  activeCapabilities = caps ? [...caps] : null;
-}
-
-export function getActiveProjectCapabilities(): string[] | null {
-  return activeCapabilities;
-}
-
-export function setActiveHandleScripts(
+function cloneHandleScripts(
   scripts: ActiveHandleScriptMeta[],
-  currentScriptId: string | null,
-): void {
-  activeHandleScripts = scripts.map((s) => ({
+): ActiveHandleScriptMeta[] {
+  return scripts.map((s) => ({
     ...s,
     declaredEvents: [...s.declaredEvents],
     requiredScripts: [...s.requiredScripts],
@@ -263,30 +146,310 @@ export function setActiveHandleScripts(
       ? s.declaredFunctions.map((f) => ({ ...f, params: [...f.params] }))
       : [],
   }));
-  activeHandleScriptId = currentScriptId;
 }
 
-export function getActiveHandleScripts(): ActiveHandleScriptMeta[] {
-  return activeHandleScripts;
+function createEmptyResolvedContext(): ResolvedWorkspaceContext {
+  return {
+    channelPools: new Map<string, ChannelPoolConfig>(),
+    enabledCapabilities: null,
+    handleScripts: [],
+    currentScriptId: null,
+    sharedVariables: null,
+    scriptVarInitials: {},
+    sharedFunctions: null,
+    moduleConflicts: [],
+  };
 }
 
-export function getActiveHandleScriptId(): string | null {
-  return activeHandleScriptId;
+function cloneResolvedContext(
+  src: ResolvedWorkspaceContext,
+): ResolvedWorkspaceContext {
+  const pools = new Map<string, ChannelPoolConfig>();
+  for (const [k, v] of src.channelPools.entries()) {
+    pools.set(k, { count: v.count, aliases: { ...v.aliases } });
+  }
+  return {
+    channelPools: pools,
+    enabledCapabilities: src.enabledCapabilities
+      ? [...src.enabledCapabilities]
+      : null,
+    handleScripts: cloneHandleScripts(src.handleScripts),
+    currentScriptId: src.currentScriptId,
+    sharedVariables: src.sharedVariables ? [...src.sharedVariables] : null,
+    scriptVarInitials: { ...src.scriptVarInitials },
+    sharedFunctions: src.sharedFunctions ? [...src.sharedFunctions] : null,
+    moduleConflicts: [...src.moduleConflicts],
+  };
+}
+
+function applyCompileContextInto(
+  base: ResolvedWorkspaceContext,
+  ctx: CompileContext,
+): ResolvedWorkspaceContext {
+  const next = cloneResolvedContext(base);
+  if (ctx.channelPoolConfigs !== undefined) {
+    next.channelPools.clear();
+    for (const [key, rawCfg] of Object.entries(ctx.channelPoolConfigs)) {
+      next.channelPools.set(key, normalizeChannelPoolConfig(rawCfg));
+    }
+  }
+  if (ctx.enabledCapabilities !== undefined) {
+    next.enabledCapabilities = ctx.enabledCapabilities
+      ? [...ctx.enabledCapabilities]
+      : null;
+  }
+  if (ctx.handleScripts !== undefined) {
+    next.handleScripts = cloneHandleScripts(ctx.handleScripts);
+  }
+  if (ctx.currentScriptId !== undefined) {
+    next.currentScriptId = ctx.currentScriptId;
+  }
+  if (ctx.sharedVariables !== undefined) {
+    next.sharedVariables = ctx.sharedVariables ? [...ctx.sharedVariables] : null;
+  }
+  if (ctx.scriptVarInitials !== undefined) {
+    next.scriptVarInitials = ctx.scriptVarInitials
+      ? { ...ctx.scriptVarInitials }
+      : {};
+  }
+  if (ctx.sharedFunctions !== undefined) {
+    next.sharedFunctions = ctx.sharedFunctions ? [...ctx.sharedFunctions] : null;
+  }
+  if (ctx.moduleConflicts !== undefined) {
+    next.moduleConflicts = [...ctx.moduleConflicts];
+  }
+  return next;
+}
+
+/**
+ * Primary per-workspace context store: binds each `Blockly.Workspace` instance (live canvas,
+ * headless export workspace, or multiple concurrent canvases) to its own isolated context.
+ * Automatically garbage-collected when a workspace is disposed.
+ */
+const workspaceContexts = new WeakMap<
+  Blockly.Workspace,
+  ResolvedWorkspaceContext
+>();
+
+/** Ambient fallback used ONLY for unbound workspaces (e.g. detached dropdown constructor or legacy unit tests). */
+const ambientContext: ResolvedWorkspaceContext = createEmptyResolvedContext();
+
+/**
+ * Resolves the owning root workspace (automatically unwrapping Blockly Flyout workspaces
+ * via `targetWorkspace` so toolbox drawer blocks inherit their parent canvas context).
+ */
+export function resolveRootWorkspace(
+  workspace?: Blockly.Workspace | null,
+): Blockly.Workspace | null {
+  if (!workspace) return null;
+  const target = (
+    workspace as { targetWorkspace?: Blockly.Workspace | null }
+  ).targetWorkspace;
+  return target ?? workspace;
+}
+
+function resolveContextFor(
+  workspace?: Blockly.Workspace | null,
+): ResolvedWorkspaceContext {
+  const root = resolveRootWorkspace(workspace);
+  if (root) {
+    const bound = workspaceContexts.get(root);
+    if (bound) return bound;
+  }
+  return ambientContext;
+}
+
+/**
+ * Binds a complete `CompileContext` directly to a specific `Blockly.Workspace` instance
+ * inside the internal `WeakMap` (zero global state mutation).
+ */
+export function bindWorkspaceContext(
+  workspace: Blockly.Workspace,
+  ctx: CompileContext,
+): void {
+  const root = resolveRootWorkspace(workspace);
+  if (!root) return;
+  workspaceContexts.set(
+    root,
+    applyCompileContextInto(createEmptyResolvedContext(), ctx),
+  );
+}
+
+/**
+ * Partially updates an already-bound `Blockly.Workspace` context inside the `WeakMap`
+ * without affecting any other workspace or ambient state.
+ */
+export function patchWorkspaceContext(
+  workspace: Blockly.Workspace,
+  patch: Partial<CompileContext>,
+): void {
+  const root = resolveRootWorkspace(workspace);
+  if (!root) return;
+  const current = workspaceContexts.get(root) ?? createEmptyResolvedContext();
+  workspaceContexts.set(root, applyCompileContextInto(current, patch));
+}
+
+/**
+ * Updates a single channel-pool entry on a specific `Blockly.Workspace`'s `WeakMap` context
+ * without disturbing other pools or workspaces.
+ */
+export function patchWorkspaceChannelPoolConfig(
+  workspace: Blockly.Workspace,
+  configKey: string,
+  config?: Partial<ChannelPoolConfig> | null,
+  fallbackCount = DEFAULT_CHANNEL_COUNT,
+  minCount = MIN_CHANNEL_COUNT,
+  maxCount = MAX_CHANNEL_COUNT,
+): void {
+  const root = resolveRootWorkspace(workspace);
+  if (!root) return;
+  const current = workspaceContexts.get(root) ?? createEmptyResolvedContext();
+  const next = cloneResolvedContext(current);
+  next.channelPools.set(
+    configKey,
+    normalizeChannelPoolConfig(config, fallbackCount, minCount, maxCount),
+  );
+  workspaceContexts.set(root, next);
+}
+
+/**
+ * Executes `fn` with an explicit `CompileContext` scoped strictly to `workspace`'s `WeakMap`
+ * entry (unconditionally restoring `workspace`'s previous binding in `finally`, never touching
+ * any other workspace or global ambient state).
+ */
+export function withWorkspaceCompileContext<T>(
+  workspace: Blockly.Workspace,
+  ctx: CompileContext | undefined,
+  fn: () => T,
+): T {
+  if (!ctx) return fn();
+  const root = resolveRootWorkspace(workspace);
+  if (!root) return fn();
+
+  const hadPrev = workspaceContexts.has(root);
+  const prev = workspaceContexts.get(root);
+  const base = prev ?? createEmptyResolvedContext();
+  workspaceContexts.set(root, applyCompileContextInto(base, ctx));
+  try {
+    return fn();
+  } finally {
+    if (hadPrev && prev) {
+      workspaceContexts.set(root, prev);
+    } else {
+      workspaceContexts.delete(root);
+    }
+  }
+}
+
+/**
+ * Legacy ambient scoped context wrapper kept for headless callers that have no `Blockly.Workspace`
+ * reference (restores ambient state unconditionally in `finally`).
+ */
+export function withCompileContext<T>(
+  ctx: CompileContext | undefined,
+  fn: () => T,
+): T {
+  if (!ctx) return fn();
+  const prev = cloneResolvedContext(ambientContext);
+  const next = applyCompileContextInto(ambientContext, ctx);
+  Object.assign(ambientContext, next);
+  try {
+    return fn();
+  } finally {
+    Object.assign(ambientContext, prev);
+  }
+}
+
+export function setActiveHandleSharedVariables(names: string[] | null): void {
+  ambientContext.sharedVariables = names ? [...names] : null;
+}
+
+export function getActiveHandleSharedVariables(
+  workspace?: Blockly.Workspace | null,
+): string[] | null {
+  return resolveContextFor(workspace).sharedVariables;
+}
+
+export function setActiveScriptVarInitials(
+  initials?: Record<string, VariableInitialValue> | null,
+): void {
+  ambientContext.scriptVarInitials = initials ? { ...initials } : {};
+}
+
+export function getActiveScriptVarInitials(
+  workspace?: Blockly.Workspace | null,
+): Record<string, VariableInitialValue> {
+  return resolveContextFor(workspace).scriptVarInitials;
+}
+
+export function setActiveHandleSharedFunctions(names: string[] | null): void {
+  ambientContext.sharedFunctions = names ? [...names] : null;
+}
+
+export function getActiveHandleSharedFunctions(
+  workspace?: Blockly.Workspace | null,
+): string[] | null {
+  return resolveContextFor(workspace).sharedFunctions;
+}
+
+export function setActiveModuleConflicts(conflicts: ModuleConflictItem[]): void {
+  ambientContext.moduleConflicts = [...conflicts];
+}
+
+export function getActiveModuleConflicts(
+  workspace?: Blockly.Workspace | null,
+): ModuleConflictItem[] {
+  return resolveContextFor(workspace).moduleConflicts;
+}
+
+export function setActiveProjectCapabilities(caps: string[] | null): void {
+  ambientContext.enabledCapabilities = caps ? [...caps] : null;
+}
+
+export function getActiveProjectCapabilities(
+  workspace?: Blockly.Workspace | null,
+): string[] | null {
+  return resolveContextFor(workspace).enabledCapabilities;
+}
+
+export function setActiveHandleScripts(
+  scripts: ActiveHandleScriptMeta[],
+  currentScriptId: string | null,
+): void {
+  ambientContext.handleScripts = cloneHandleScripts(scripts);
+  ambientContext.currentScriptId = currentScriptId;
+}
+
+export function getActiveHandleScripts(
+  workspace?: Blockly.Workspace | null,
+): ActiveHandleScriptMeta[] {
+  return resolveContextFor(workspace).handleScripts;
+}
+
+export function getActiveHandleScriptId(
+  workspace?: Blockly.Workspace | null,
+): string | null {
+  return resolveContextFor(workspace).currentScriptId;
 }
 
 /** Returns true when compiling the handle's entry script (or standalone without handle metadata). */
-export function isCurrentHandleScriptEntry(): boolean {
-  if (activeHandleScripts.length === 0 || !activeHandleScriptId) return true;
-  const cur = activeHandleScripts.find((s) => s.id === activeHandleScriptId);
+export function isCurrentHandleScriptEntry(
+  workspace?: Blockly.Workspace | null,
+): boolean {
+  const ctx = resolveContextFor(workspace);
+  if (ctx.handleScripts.length === 0 || !ctx.currentScriptId) return true;
+  const cur = ctx.handleScripts.find((s) => s.id === ctx.currentScriptId);
   return cur ? cur.isEntry : true;
 }
 
-/** Dynamic Blockly dropdown options listing sibling scripts in the active handle. */
+/** Dynamic Blockly dropdown options listing sibling scripts in the workspace's handle. */
 export function getSiblingScriptDropdownOptions(
   fallbackName?: string,
+  workspace?: Blockly.Workspace | null,
 ): Array<[string, string]> {
-  const siblings = activeHandleScripts.filter(
-    (s) => s.id !== activeHandleScriptId,
+  const ctx = resolveContextFor(workspace);
+  const siblings = ctx.handleScripts.filter(
+    (s) => s.id !== ctx.currentScriptId,
   );
   const options: Array<[string, string]> = siblings.map((s) => [s.name, s.name]);
   const fb = (fallbackName ?? '').trim();
@@ -314,9 +477,9 @@ export function triggerChannelAliasPrompt(req: ChannelAliasPromptRequest): void 
 export function setActiveChannelPoolConfigs(
   configs: Record<string, Partial<ChannelPoolConfig> | undefined>,
 ): void {
-  activeChannelPools.clear();
+  ambientContext.channelPools.clear();
   for (const [key, rawCfg] of Object.entries(configs)) {
-    activeChannelPools.set(key, normalizeChannelPoolConfig(rawCfg));
+    ambientContext.channelPools.set(key, normalizeChannelPoolConfig(rawCfg));
   }
 }
 
@@ -327,7 +490,7 @@ export function setActiveChannelPoolConfig(
   minCount = MIN_CHANNEL_COUNT,
   maxCount = MAX_CHANNEL_COUNT,
 ): void {
-  activeChannelPools.set(
+  ambientContext.channelPools.set(
     configKey,
     normalizeChannelPoolConfig(cfg, fallbackCount, minCount, maxCount),
   );
@@ -336,8 +499,9 @@ export function setActiveChannelPoolConfig(
 export function getActiveChannelPoolConfig(
   configKey: string,
   fallbackCount = DEFAULT_CHANNEL_COUNT,
+  workspace?: Blockly.Workspace | null,
 ): ChannelPoolConfig {
-  const found = activeChannelPools.get(configKey);
+  const found = resolveContextFor(workspace).channelPools.get(configKey);
   if (found) return found;
   return { count: fallbackCount, aliases: {} };
 }
@@ -355,9 +519,8 @@ export function formatChannelLabel(
 }
 
 /**
- * Dynamic Blockly FieldDropdown option generator scoped to a specific channel-pool `configKey`.
- * Reflects the active handle's channel count (0..count-1) & handle-local aliases,
- * preserves out-of-range IDs cleanly, and appends an inline "edit alias" shortcut item.
+ * Dynamic Blockly FieldDropdown option generator scoped to a specific channel-pool `configKey`
+ * and `workspace` instance.
  */
 export function buildChannelDropdownOptions(
   configKey: string,
@@ -366,8 +529,9 @@ export function buildChannelDropdownOptions(
   defaultCount = DEFAULT_CHANNEL_COUNT,
   maxCount = MAX_CHANNEL_COUNT,
   includeEditShortcut = true,
+  workspace?: Blockly.Workspace | null,
 ): Array<[string, string]> {
-  const cfg = getActiveChannelPoolConfig(configKey, defaultCount);
+  const cfg = getActiveChannelPoolConfig(configKey, defaultCount, workspace);
   const options: Array<[string, string]> = [];
 
   for (let i = 0; i < cfg.count; i++) {

@@ -459,15 +459,16 @@ export function resolveHandleSharedInfo(
   scriptsMeta: ActiveHandleScriptMeta[],
   explicitSharedNames?: string[] | null,
   explicitSharedFunctions?: string[] | null,
+  workspace?: Blockly.Workspace | null,
 ): HandleSharedInfo {
   const activeVars =
     explicitSharedNames !== undefined
       ? explicitSharedNames
-      : getActiveHandleSharedVariables();
+      : getActiveHandleSharedVariables(workspace);
   const activeFns =
     explicitSharedFunctions !== undefined
       ? explicitSharedFunctions
-      : getActiveHandleSharedFunctions();
+      : getActiveHandleSharedFunctions(workspace);
 
   const sharedVarNames: string[] = [];
   if (activeVars && activeVars.length > 0) {
@@ -509,9 +510,9 @@ export function resolveHandleSharedInfo(
   return { moduleName, entries };
 }
 
-function getHandleSiblingScripts() {
-  const currentId = getActiveHandleScriptId();
-  return getActiveHandleScripts().filter((s) => s.id !== currentId);
+function getHandleSiblingScripts(workspace?: Blockly.Workspace | null) {
+  const currentId = getActiveHandleScriptId(workspace);
+  return getActiveHandleScripts(workspace).filter((s) => s.id !== currentId);
 }
 
 /**
@@ -527,14 +528,16 @@ export function buildEntryDispatchRouters(
   adapter: ScriptBackendAdapter,
   debugPass: boolean,
 ): { autoImports: string[]; routerCode: string } {
-  if (!isCurrentHandleScriptEntry()) {
+  if (!isCurrentHandleScriptEntry(workspace)) {
     return { autoImports: [], routerCode: '' };
   }
 
   const allBranches: EntryDispatchBranchSpec[] = [];
   const localUsedFnNames = new Set<string>();
-  const currentId = getActiveHandleScriptId() ?? 'entry';
-  const currentMeta = getActiveHandleScripts().find((s) => s.id === currentId);
+  const currentId = getActiveHandleScriptId(workspace) ?? 'entry';
+  const currentMeta = getActiveHandleScripts(workspace).find(
+    (s) => s.id === currentId,
+  );
   const currentName = currentMeta?.name ?? 'main';
 
   const topBlocks = workspace.getTopBlocks(true);
@@ -569,7 +572,7 @@ export function buildEntryDispatchRouters(
     });
   });
 
-  for (const sib of getHandleSiblingScripts()) {
+  for (const sib of getHandleSiblingScripts(workspace)) {
     for (const br of sib.dispatchBranches ?? []) {
       allBranches.push({
         ...br,
@@ -639,7 +642,7 @@ export function isEventDrivenWorkspace(workspace: Blockly.Workspace): boolean {
       return true;
     }
   }
-  for (const sib of getHandleSiblingScripts()) {
+  for (const sib of getHandleSiblingScripts(workspace)) {
     if (sib.declaredEvents.some((ev) => ev !== 'on_start')) {
       return true;
     }
@@ -659,7 +662,7 @@ export function hasExternalKeepAliveHat(workspace: Blockly.Workspace): boolean {
       return true;
     }
   }
-  for (const sib of getHandleSiblingScripts()) {
+  for (const sib of getHandleSiblingScripts(workspace)) {
     if (sib.hasExternalKeepAliveHat) {
       return true;
     }

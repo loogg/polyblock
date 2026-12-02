@@ -2475,6 +2475,22 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
         `${filePath}: language-specific workers belong under src/plugins/languages/<lang>/, not src/workers/`,
       ).not.toMatch(/^(lua|python|js)(\.worker|Sandbox)/i);
     }
+
+    // 13. Zero render-time or UI/hook writes to legacy global ambient workspaceContextBridge setters:
+    //     all live canvas contexts must bind per-workspace via WeakMap (`bindWorkspaceContext` / `patchWorkspaceContext`).
+    const uiAndHookFiles = [
+      ...collectSourceFiles(path.join(repoRoot, 'src/components')),
+      ...collectSourceFiles(path.join(repoRoot, 'src/hooks')),
+    ];
+    for (const filePath of uiAndHookFiles) {
+      const src = fs.readFileSync(filePath, 'utf8');
+      expect(
+        src,
+        `${filePath}: UI/hooks must bind per-workspace WeakMap context instead of writing global ambient bridge setters`,
+      ).not.toMatch(
+        /\b(?:setActiveChannelPoolConfigs?|setActiveProjectCapabilities|setActiveHandleSharedVariables|setActiveHandleSharedFunctions|setActiveHandleScripts|setActiveScriptVarInitials|setActiveModuleConflicts|withCompileContext)\b/,
+      );
+    }
   });
 
   it('performs incremental libs[] rescan preserving custom Chinese wording, adding new languages/functions, flagging removals safely, and supports Pack Studio create/clone helpers', () => {

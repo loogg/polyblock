@@ -9,7 +9,7 @@ import {
   collectUsedVariableNamesInJson,
   normalizeVariableInitialValue,
 } from '../projects/handleVariables';
-import { withCompileContext } from '../blocks/workspaceContextBridge';
+import type { CompileContext } from '../blocks/workspaceContextBridge';
 import {
   buildHandleScriptsMeta,
   resolveHandleSharedInfo,
@@ -236,43 +236,41 @@ export function buildHandleSharedModule(
   const debugFnBlocks: string[] = [];
   const fnEntries: HandleSharedModuleFnEntry[] = [];
 
-  withCompileContext(
-    {
-      channelPoolConfigs,
-      sharedVariables: explicitVars,
-      sharedFunctions: explicitFns,
-      handleScripts: metas,
-      currentScriptId: effectiveHandle.entryScriptId,
-    },
-    () => {
-      for (const proc of procSources) {
-        const compiled = adapter.compileSharedProcedure({
-          name: proc.name,
-          params: proc.params,
-          hasReturn: proc.hasReturn,
-          usesSleep: proc.usesSleep,
-          blockJson: proc.blockJson,
-          scriptVariables: proc.scriptVariables,
-          moduleName,
-          sharedAttrByName,
-          allAsyncSharedFnNames,
-        });
-        for (const imp of compiled.imports) importSet.add(imp);
-        if (compiled.cleanFnCode) cleanFnBlocks.push(compiled.cleanFnCode);
-        if (compiled.debugFnCode) debugFnBlocks.push(compiled.debugFnCode);
-        fnEntries.push({
-          name: proc.name,
-          ident: compiled.ident,
-          params: proc.params,
-          hasReturn: proc.hasReturn,
-          usesSleep: proc.usesSleep,
-          scriptId: proc.scriptId,
-          scriptName: proc.scriptName,
-          blockId: proc.blockId,
-        });
-      }
-    },
-  );
+  const procCompileContext: CompileContext = {
+    channelPoolConfigs,
+    sharedVariables: explicitVars,
+    sharedFunctions: explicitFns,
+    handleScripts: metas,
+    currentScriptId: effectiveHandle.entryScriptId,
+  };
+
+  for (const proc of procSources) {
+    const compiled = adapter.compileSharedProcedure({
+      name: proc.name,
+      params: proc.params,
+      hasReturn: proc.hasReturn,
+      usesSleep: proc.usesSleep,
+      blockJson: proc.blockJson,
+      scriptVariables: proc.scriptVariables,
+      moduleName,
+      sharedAttrByName,
+      allAsyncSharedFnNames,
+      compileContext: procCompileContext,
+    });
+    for (const imp of compiled.imports) importSet.add(imp);
+    if (compiled.cleanFnCode) cleanFnBlocks.push(compiled.cleanFnCode);
+    if (compiled.debugFnCode) debugFnBlocks.push(compiled.debugFnCode);
+    fnEntries.push({
+      name: proc.name,
+      ident: compiled.ident,
+      params: proc.params,
+      hasReturn: proc.hasReturn,
+      usesSleep: proc.usesSleep,
+      scriptId: proc.scriptId,
+      scriptName: proc.scriptName,
+      blockId: proc.blockId,
+    });
+  }
 
   const { source, debugSource } = adapter.formatSharedModuleDocument({
     moduleName,

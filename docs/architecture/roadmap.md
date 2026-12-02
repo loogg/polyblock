@@ -33,9 +33,7 @@
 
 以下事项仅在引入新目标语言或模块继续增长时按需推进，不阻塞核心业务闭环：
 
-- **收敛多语言后端公共样板至 `BaseScriptBackend`**：将 Lua / Python / JS 后端在扩展帽块注册（`registerExtensionHat`）、`poly_local_*`、`variables_get/set` 与 `poly_call_shared_*` 上的重复骨架进一步上移至基类。
-- **消除 `workspaceContextBridge` 渲染期同步**：将代码生成依赖的句柄变量、通道池与伴随脚本元信息全面收口为纯输入参数 `CompileContext`。
-- **未知动态语言 ID 保留与 Runner 能力区分**：打开未安装动态语言插件创建的工程时保留原 `project.language` 并展示缺失插件横幅；完善 `RunnerManager` 单实例外部 Runner 与多句柄工厂的能力区分。（`TargetProfile.maxHandles` 句柄上限校验与提示已全链路接入。）
+- **多句柄 Runner 能力区分**：完善 `RunnerManager` 对单实例外部 Runner 与多句柄工厂的能力区分。（`workspaceContextBridge` 已升级为按 `Blockly.Workspace` 实例隔离的 `WeakMap` 并消除渲染期全局写入；`TargetProfile.maxHandles` 句柄上限校验与未安装语言插件导入动态拦截均已全链路接入。）
 - **前端 3 大 Hook 解耦与超千行模块拆瘦**：
   - `useProjectStore` / `useExecutionController` / `useExtensionActions` 的双向回调可升级为轻量 Context 或事件总线；
   - 按需垂直拆分 [`useProjectStore.ts`](../../src/hooks/useProjectStore.ts)（~1,430 行）、[`extensions/registry.ts`](../../src/core/extensions/registry.ts)（~1,440 行）与 [`BlocklyWorkbench.tsx`](../../src/components/BlocklyWorkbench.tsx)（~1,240 行）。

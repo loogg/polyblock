@@ -1,8 +1,14 @@
 import * as Blockly from 'blockly';
 import { describe, expect, it } from 'vitest';
 import { backendRegistry } from '../backends/registry';
+import type { LanguagePlugin, ScriptBackendAdapter } from '../backends/types';
 import { registerPolyBlocks } from '../blocks/definitions';
 import { setActiveHandleSharedVariables } from '../blocks/workspaceContextBridge';
+import {
+  buildProjectArchiveBundle,
+  parseImportedProjectArchive,
+  parseImportedPureProjectFile,
+} from '../export/projectArchive';
 import {
   applyHandleVariableMutation,
   collectHandleSharedVariableNames,
@@ -540,5 +546,115 @@ describe('v3 Three-Tier Project -> Handle -> Script Store & Target Profiles', ()
       atLimit: true,
       exceeded: true,
     });
+  });
+
+  it('rejects unregistered target languages dynamically on import (pure JSON & .polyblock.zip) and accepts them immediately once a LanguagePlugin is registered', async () => {
+    const baseProj = instantiateProjectFromTemplate('starter_suite');
+    const cProjRaw = {
+      ...JSON.parse(JSON.stringify(baseProj)),
+      name: 'C 语言外部工程',
+      language: 'c',
+    };
+    const zigProjRaw = {
+      ...JSON.parse(JSON.stringify(baseProj)),
+      name: 'Zig 外部工程',
+      language: 'zig',
+    };
+
+    // 1. Pure JSON import rejects unregistered languages dynamically & lists installed dialects
+    const installedDialects = backendRegistry.listDialects();
+    expect(installedDialects.length).toBeGreaterThan(0);
+
+    let errMsg = '';
+    try {
+      parseImportedPureProjectFile(cProjRaw, 'c_demo', []);
+    } catch (err) {
+      errMsg = err instanceof Error ? err.message : String(err);
+    }
+    expect(errMsg).toContain('工程目标语言「c」未安装对应语言插件，无法导入');
+    for (const d of installedDialects) {
+      expect(errMsg).toContain(`${d.displayName} (${d.id})`);
+    }
+
+    expect(() => parseImportedProject(zigProjRaw, 'zig_demo', [])).toThrow(
+      /工程目标语言「zig」未安装对应语言插件，无法导入/,
+    );
+
+    // 2. Malformed non-string `language` field is rejected cleanly
+    expect(() =>
+      parseImportedProject({ ...cProjRaw, language: 123 }, 'bad_lang', []),
+    ).toThrow(/language 字段格式无效/);
+
+    // 3. Omitting `language` gracefully resolves from target profile's `defaultLanguage`
+    const omittedLangRaw = { ...cProjRaw };
+    delete omittedLangRaw.language;
+    const omittedImported = parseImportedProject(omittedLangRaw, 'omitted', []);
+    expect(backendRegistry.has(omittedImported.language)).toBe(true);
+
+    // 4. `.polyblock.zip` archive containing an unregistered `language` is also rejected cleanly
+    const archiveWithUnknownLang = buildProjectArchiveBundle({
+      ...baseProj,
+      language: 'c',
+    });
+    await expect(
+      parseImportedProjectArchive(archiveWithUnknownLang.zipBytes, 'c_zip', []),
+    ).rejects.toThrow(/工程目标语言「c」未安装对应语言插件，无法导入/);
+
+    // 5. Registering a dynamic `LanguagePlugin` for `"c"` immediately allows import with ZERO core changes
+    const baseDialect = backendRegistry.getDialect(backendRegistry.getDefaultId());
+    const mockCDialect = {
+      ...baseDialect,
+      id: 'c',
+      displayName: 'Embedded C',
+      extension: 'c',
+      shortLabel: 'C',
+    };
+    const mockCPlugin: LanguagePlugin = {
+      id: 'c',
+      dialect: mockCDialect,
+      createBackend: () =>
+        ({
+          id: 'c',
+          name: 'Embedded C',
+          version: 'C99',
+          extension: 'c',
+          fileName: 'main.c',
+          dialect: mockCDialect,
+          generate: () => ({
+            language: 'c',
+            code: '',
+            debugCode: '',
+            sourceMap: {},
+            lineToBlock: {},
+            breakpointableLines: [],
+            diagnostics: [],
+            blockCount: 0,
+            variableNames: [],
+            variableScopes: [],
+          }),
+          registerExtensionBlock: () => {},
+          registerExtensionHat: () => {},
+          compileSharedProcedure: () => ({ code: '', debugCode: '' }),
+        }) as unknown as ScriptBackendAdapter,
+    };
+
+    backendRegistry.registerPlugin(mockCPlugin);
+    try {
+      const importedC = parseImportedPureProjectFile(cProjRaw, 'c_demo', []);
+      expect(importedC.project.language).toBe('c');
+      const importedCZip = await parseImportedProjectArchive(
+        archiveWithUnknownLang.zipBytes,
+        'c_zip',
+        [],
+      );
+      expect(importedCZip.project.language).toBe('c');
+    } finally {
+      backendRegistry.unregister('c');
+    }
+
+    // Once unregistered again, `"c"` is immediately rejected again
+    expect(() => parseImportedProject(cProjRaw, 'c_demo', [])).toThrow(
+      /工程目标语言「c」未安装对应语言插件，无法导入/,
+    );
   });
 });
