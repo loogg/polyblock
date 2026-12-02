@@ -1,4 +1,4 @@
-import { Download, FileCode2, FolderUp, Upload } from 'lucide-react';
+import { Download, FileCode2, FolderUp, Plus, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import {
   formatSupportedExtensionsLabel,
@@ -32,6 +32,12 @@ interface CapabilitiesTabProps {
   editingLocked?: boolean;
   onToggleCapabilityForProject: (projectId: string, capId: string) => void;
   onImportLocalExtensionJson: (projectId: string, raw: unknown) => void;
+  onOpenPackStudioCreateLocal: (projectId: string) => void;
+  onOpenPackStudioEditLocal: (projectId: string, pack: PolyExtensionPack) => void;
+  onOpenPackStudioCopyGlobalToProject: (
+    projectId: string,
+    pack: PolyExtensionPack,
+  ) => void;
   onOpenScriptLibImportModal: (projectId: string) => void;
   onAttachLibsToLocalPack: (
     projectId: string,
@@ -52,6 +58,9 @@ export function CapabilitiesTab({
   editingLocked = false,
   onToggleCapabilityForProject,
   onImportLocalExtensionJson,
+  onOpenPackStudioCreateLocal,
+  onOpenPackStudioEditLocal,
+  onOpenPackStudioCopyGlobalToProject,
   onOpenScriptLibImportModal,
   onAttachLibsToLocalPack,
   onRemoveLocalExtension,
@@ -168,6 +177,21 @@ export function CapabilitiesTab({
               className="btn-primary"
               style={{ fontSize: 11.5, padding: '4px 9px', flexShrink: 0 }}
               disabled={editingLocked}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再新建私有包'
+                  : '在可视化工作台中新建仅归属当前项目的私有扩展包'
+              }
+              onClick={() => onOpenPackStudioCreateLocal(project.id)}
+            >
+              <Plus size={11} />
+              <span>新建私有包</span>
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              style={{ fontSize: 11.5, padding: '4px 9px', flexShrink: 0 }}
+              disabled={editingLocked}
               title={editingLocked ? '请先停止当前运行再导入脚本库' : undefined}
               onClick={() => onOpenScriptLibImportModal(project.id)}
             >
@@ -274,6 +298,7 @@ export function CapabilitiesTab({
                 editingLocked={editingLocked}
                 overridesGlobal={globalPackIds.has(pack.id)}
                 onViewSource={() => onViewPack(pack, '项目私有包')}
+                onEditLocal={() => onOpenPackStudioEditLocal(project.id, pack)}
                 onToggleCapability={(capId) =>
                   onToggleCapabilityForProject(project.id, capId)
                 }
@@ -340,6 +365,9 @@ export function CapabilitiesTab({
                 editingLocked={editingLocked}
                 overriddenByLocal={localPackIds.has(pack.id)}
                 onViewSource={() => onViewPack(pack, '全局扩展包')}
+                onCopyToProject={() =>
+                  onOpenPackStudioCopyGlobalToProject(project.id, pack)
+                }
                 onToggleCapability={(capId) =>
                   onToggleCapabilityForProject(project.id, capId)
                 }

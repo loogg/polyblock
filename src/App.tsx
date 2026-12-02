@@ -16,6 +16,12 @@ import { DevicesPage } from './components/pages/DevicesPage';
 import { ExtensionsPage } from './components/pages/ExtensionsPage';
 import { ProjectsPage } from './components/pages/ProjectsPage';
 import { SettingsPage } from './components/pages/SettingsPage';
+import {
+  LibRescanSyncModal,
+  type LibRescanSyncRequest,
+} from './components/packStudio/LibRescanSyncModal';
+import { PackStudioModal } from './components/packStudio/PackStudioModal';
+import type { PackStudioRequest } from './components/packStudio/packStudioTypes';
 import { ProjectExplorer } from './components/ProjectExplorer';
 import {
   ProjectSettingsModal,
@@ -127,6 +133,12 @@ export function App() {
     targetScope: 'project' | 'global';
     projectId?: string;
   } | null>(null);
+  const [packStudioReq, setPackStudioReq] = useState<PackStudioRequest | null>(
+    null,
+  );
+  const [libRescanReq, setLibRescanReq] = useState<LibRescanSyncRequest | null>(
+    null,
+  );
   const [aliasModalReq, setAliasModalReq] =
     useState<ChannelAliasPromptRequest | null>(null);
   const [blocklyDialogReq, setBlocklyDialogReq] =
@@ -200,6 +212,7 @@ export function App() {
     languageRef,
     workbenchRef,
     regenerateFromWorkspace,
+    onLibRescanAvailable: (req) => setLibRescanReq(req),
     notify,
   });
 
@@ -658,6 +671,23 @@ export function App() {
                 extActions.handleApplyTargetProfile(activeProject.id, profileId)
               }
               onImportExtensionJson={extActions.handleImportExtensionJson}
+              onOpenPackStudioCreate={() =>
+                setPackStudioReq({ mode: 'create', scope: 'global' })
+              }
+              onOpenPackStudioEdit={(pack) =>
+                setPackStudioReq({
+                  mode: 'edit',
+                  scope: 'global',
+                  sourcePack: pack,
+                })
+              }
+              onOpenPackStudioClone={(pack) =>
+                setPackStudioReq({
+                  mode: 'clone',
+                  scope: 'global',
+                  sourcePack: pack,
+                })
+              }
               onOpenScriptLibImportModal={() =>
                 setScriptLibModal({ targetScope: 'global' })
               }
@@ -731,7 +761,7 @@ export function App() {
           allExtensionPacks={extActions.allExtensionPacks}
           allTargetProfiles={extActions.allTargetProfiles}
           editingLocked={isRunningOrPaused}
-          suppressed={Boolean(scriptLibModal)}
+          suppressed={Boolean(scriptLibModal || packStudioReq || libRescanReq)}
           onClose={() => setSettingsModal(null)}
           onUpdateProjectMeta={projectStore.handleUpdateProjectMeta}
           onApplyTargetProfile={extActions.handleApplyTargetProfile}
@@ -743,6 +773,30 @@ export function App() {
           onUpdateHandleConfig={projectStore.handleUpdateHandleConfig}
           onToggleCapabilityForProject={extActions.handleToggleCapabilityForProject}
           onImportLocalExtensionJson={extActions.handleImportProjectLocalExtension}
+          onOpenPackStudioCreateLocal={(pid) =>
+            setPackStudioReq({
+              mode: 'create',
+              scope: 'project',
+              projectId: pid,
+            })
+          }
+          onOpenPackStudioEditLocal={(pid, pack) =>
+            setPackStudioReq({
+              mode: 'edit',
+              scope: 'project',
+              projectId: pid,
+              sourcePack: pack,
+            })
+          }
+          onOpenPackStudioCopyGlobalToProject={(pid, pack) =>
+            setPackStudioReq({
+              mode: 'clone',
+              scope: 'project',
+              projectId: pid,
+              sourcePack: pack,
+              preserveIdForProjectOverride: true,
+            })
+          }
           onOpenScriptLibImportModal={(pid) =>
             setScriptLibModal({ targetScope: 'project', projectId: pid })
           }
@@ -780,6 +834,57 @@ export function App() {
             }
           }}
           onClose={() => setScriptLibModal(null)}
+        />
+      )}
+
+      {packStudioReq && (
+        <PackStudioModal
+          request={packStudioReq}
+          projectName={
+            (packStudioReq.projectId
+              ? store.projects.find((p) => p.id === packStudioReq.projectId)?.name
+              : activeProject.name) ?? activeProject.name
+          }
+          existingGlobalIds={new Set(extActions.allExtensionPacks.map((p) => p.id))}
+          existingProjectLocalIds={
+            new Set(
+              (
+                (packStudioReq.projectId
+                  ? store.projects.find((p) => p.id === packStudioReq.projectId)
+                  : activeProject)?.localExtensions ?? []
+              ).map((p) => p.id),
+            )
+          }
+          onSavePack={(pack) => {
+            if (packStudioReq.scope === 'project') {
+              extActions.handleImportProjectLocalExtension(
+                packStudioReq.projectId ?? activeProject.id,
+                pack,
+              );
+            } else {
+              extActions.handleImportExtensionJson(pack);
+            }
+          }}
+          onNotify={notify}
+          onClose={() => setPackStudioReq(null)}
+        />
+      )}
+
+      {libRescanReq && (
+        <LibRescanSyncModal
+          request={libRescanReq}
+          onApplySyncedPack={(nextPack, summary) => {
+            if (libRescanReq.scope === 'project') {
+              extActions.handleImportProjectLocalExtension(
+                libRescanReq.projectId ?? activeProject.id,
+                nextPack,
+              );
+            } else {
+              extActions.handleImportExtensionJson(nextPack);
+            }
+            notify(`已增量同步「${nextPack.name}」积木：${summary}`);
+          }}
+          onClose={() => setLibRescanReq(null)}
         />
       )}
 

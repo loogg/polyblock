@@ -3,12 +3,16 @@ import {
   ArrowLeft,
   BookOpen,
   CheckSquare,
+  Copy,
   Cpu,
   Download,
   Eye,
   FileCode2,
   FolderUp,
+  Lock,
   Paperclip,
+  Pencil,
+  Plus,
   RotateCcw,
   Square,
   Trash2,
@@ -73,6 +77,9 @@ interface ExtensionsPageProps {
   onToggleCapability: (capId: string) => void;
   onApplyTargetProfile: (profileId: string) => void;
   onImportExtensionJson: (raw: unknown) => void;
+  onOpenPackStudioCreate: () => void;
+  onOpenPackStudioEdit: (pack: PolyExtensionPack) => void;
+  onOpenPackStudioClone: (pack: PolyExtensionPack) => void;
   onOpenScriptLibImportModal: () => void;
   onAttachLibsToGlobalPack: (
     packId: string,
@@ -97,6 +104,9 @@ export function ExtensionsPage({
   onToggleCapability,
   onApplyTargetProfile,
   onImportExtensionJson,
+  onOpenPackStudioCreate,
+  onOpenPackStudioEdit,
+  onOpenPackStudioClone,
   onOpenScriptLibImportModal,
   onAttachLibsToGlobalPack,
   onRemoveGlobalPack,
@@ -216,6 +226,8 @@ export function ExtensionsPage({
           ? `部分启用 (${enableState.enabledCount}/${enableState.totalCount})`
           : '+ 启用';
 
+    const isSeedPack = extensionRegistry.isSeedPackId(pack.id);
+
     return (
       <div
         key={pack.id}
@@ -238,14 +250,26 @@ export function ExtensionsPage({
               {pack.iconLabel}
             </div>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 13.5 }}>{pack.name}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 700, fontSize: 13.5 }}>{pack.name}</span>
+                {isSeedPack && (
+                  <span
+                    className="count-badge"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5 }}
+                    title="出厂种子扩展包严格只读（要修改请改源码仓库）；可克隆为新包或在单个项目内私有定制"
+                  >
+                    <Lock size={9} />
+                    <span>出厂只读</span>
+                  </span>
+                )}
+              </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 v{pack.packVersion} · {allBlocks.length} 个积木 · {placementLabel}
               </div>
             </div>
           </div>
           <span className={`status-pill ${isAnyEnabled ? 'ok' : 'idle'}`}>
-            {isAnyEnabled ? '已装配' : '全局包'}
+            {isAnyEnabled ? '已装配' : isSeedPack ? '出厂包' : '自定义'}
           </span>
         </div>
 
@@ -385,17 +409,34 @@ export function ExtensionsPage({
               type="button"
               className="btn-ghost"
               style={{ padding: '4px 6px' }}
-              title="只读查看扩展包 .polyext.json 与脚本源码"
+              title="只读查看扩展包 pack.polyext.json 与脚本源码"
               aria-label={`查看 ${pack.name} 源码`}
               onClick={() =>
                 setViewingPack({
                   pack,
-                  scopeLabel: '全局扩展包',
+                  scopeLabel: isSeedPack ? '出厂只读扩展包' : '自定义全局扩展包',
                 })
               }
             >
               <Eye size={13} />
             </button>
+            {!isSeedPack && (
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ padding: '4px 6px' }}
+                disabled={editingLocked}
+                title={
+                  editingLocked
+                    ? '请先停止当前运行再编辑扩展包'
+                    : '在可视化工作台中编辑此扩展包（积木、多语言模板、脚本源码与增量重扫）'
+                }
+                aria-label={`编辑扩展包 ${pack.name}`}
+                onClick={() => onOpenPackStudioEdit(pack)}
+              >
+                <Pencil size={13} />
+              </button>
+            )}
             <button
               type="button"
               className="btn-ghost"
@@ -403,22 +444,39 @@ export function ExtensionsPage({
               disabled={editingLocked}
               title={
                 editingLocked
-                  ? '请先停止当前运行再更新脚本源码'
-                  : `热更新单个 mock / libs 脚本源码 (${supportedExtLabel}，同名自动覆盖无需压 zip)`
+                  ? '请先停止当前运行再克隆扩展包'
+                  : '基于此扩展包克隆为新 ID 的自定义全局包进行修改'
               }
-              aria-label={`热更新 ${pack.name} 脚本源码`}
-              onClick={() => {
-                setAttachTargetPackId(pack.id);
-                attachLibsInputRef.current?.click();
-              }}
+              aria-label={`克隆扩展包 ${pack.name}`}
+              onClick={() => onOpenPackStudioClone(pack)}
             >
-              <Paperclip size={13} />
+              <Copy size={13} />
             </button>
+            {!isSeedPack && (
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ padding: '4px 6px' }}
+                disabled={editingLocked}
+                title={
+                  editingLocked
+                    ? '请先停止当前运行再更新脚本源码'
+                    : `热更新单个 mock / libs 脚本源码 (${supportedExtLabel}，更新 libs[] 后自动检测增量重扫)`
+                }
+                aria-label={`热更新 ${pack.name} 脚本源码`}
+                onClick={() => {
+                  setAttachTargetPackId(pack.id);
+                  attachLibsInputRef.current?.click();
+                }}
+              >
+                <Paperclip size={13} />
+              </button>
+            )}
             <button
               type="button"
               className="btn-ghost"
               style={{ padding: '4px 6px' }}
-              title="导出此全局扩展包 (.polyext.zip / .json) 分享或修改"
+              title="导出此扩展包 (.polyext.zip / .json) 分享或归档"
               aria-label={`导出扩展包 ${pack.name}`}
               onClick={() => {
                 const fileName = triggerExtensionPackDownload(pack);
@@ -427,21 +485,23 @@ export function ExtensionsPage({
             >
               <Download size={13} />
             </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ padding: '4px 6px', color: 'var(--danger)' }}
-              disabled={editingLocked}
-              title={
-                editingLocked
-                  ? '请先停止当前运行再移除扩展包'
-                  : '从全局库移除此扩展包（可随时恢复出厂默认）'
-              }
-              aria-label={`移除全局扩展包 ${pack.name}`}
-              onClick={() => onRemoveGlobalPack(pack.id)}
-            >
-              <Trash2 size={13} />
-            </button>
+            {!isSeedPack && (
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ padding: '4px 6px', color: 'var(--danger)' }}
+                disabled={editingLocked}
+                title={
+                  editingLocked
+                    ? '请先停止当前运行再移除扩展包'
+                    : '从全局库移除此自定义扩展包'
+                }
+                aria-label={`移除全局扩展包 ${pack.name}`}
+                onClick={() => onRemoveGlobalPack(pack.id)}
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
             <button
               type="button"
               className={`ext-toggle-btn ${toggleBtnClass}`}
@@ -480,6 +540,20 @@ export function ExtensionsPage({
             <button
               type="button"
               className="btn-primary"
+              disabled={editingLocked}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再新建扩展包'
+                  : '打开可视化工作台从零创建自定义全局扩展包'
+              }
+              onClick={onOpenPackStudioCreate}
+            >
+              <Plus size={14} />
+              <span>新建扩展包</span>
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
               disabled={editingLocked}
               title={editingLocked ? '请先停止当前运行再导入脚本库' : undefined}
               onClick={onOpenScriptLibImportModal}

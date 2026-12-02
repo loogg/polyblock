@@ -47,6 +47,12 @@ interface ProjectSettingsModalProps {
   ) => void;
   onToggleCapabilityForProject: (projectId: string, capId: string) => void;
   onImportLocalExtensionJson: (projectId: string, raw: unknown) => void;
+  onOpenPackStudioCreateLocal: (projectId: string) => void;
+  onOpenPackStudioEditLocal: (projectId: string, pack: PolyExtensionPack) => void;
+  onOpenPackStudioCopyGlobalToProject: (
+    projectId: string,
+    pack: PolyExtensionPack,
+  ) => void;
   onOpenScriptLibImportModal: (projectId: string) => void;
   onAttachLibsToLocalPack: (
     projectId: string,
@@ -78,6 +84,9 @@ export function ProjectSettingsModal({
   onUpdateHandleConfig,
   onToggleCapabilityForProject,
   onImportLocalExtensionJson,
+  onOpenPackStudioCreateLocal,
+  onOpenPackStudioEditLocal,
+  onOpenPackStudioCopyGlobalToProject,
   onOpenScriptLibImportModal,
   onAttachLibsToLocalPack,
   onRemoveLocalExtension,
@@ -184,6 +193,11 @@ export function ProjectSettingsModal({
                 editingLocked={editingLocked}
                 onToggleCapabilityForProject={onToggleCapabilityForProject}
                 onImportLocalExtensionJson={onImportLocalExtensionJson}
+                onOpenPackStudioCreateLocal={onOpenPackStudioCreateLocal}
+                onOpenPackStudioEditLocal={onOpenPackStudioEditLocal}
+                onOpenPackStudioCopyGlobalToProject={
+                  onOpenPackStudioCopyGlobalToProject
+                }
                 onOpenScriptLibImportModal={onOpenScriptLibImportModal}
                 onAttachLibsToLocalPack={onAttachLibsToLocalPack}
                 onRemoveLocalExtension={onRemoveLocalExtension}

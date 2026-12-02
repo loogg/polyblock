@@ -50,7 +50,6 @@ export const OPEN_HANDLE_CHANNEL_CONFIG_CALLBACK = 'OPEN_HANDLE_CHANNEL_CONFIG';
 
 interface PersistedPacksPatch {
   packs?: unknown[];
-  removedIds?: unknown[];
 }
 
 const DEFAULT_PACK_JSON_BY_ID = new Map<string, string>(
@@ -770,10 +769,8 @@ function buildToolboxBlocksForSection(
 }
 
 class ExtensionRegistry {
-  /** Global extension packs (initialized from `src/packs/` defaults + IndexedDB delta, 100% equal rights). */
+  /** Global extension packs (read-only factory seed packs from `src/packs/` + user custom global packs persisted in IndexedDB). */
   private readonly packs = new Map<string, PolyExtensionPack>();
-  /** Default seed pack IDs explicitly removed by the user (cleared on `resetToDefaults()`). */
-  private readonly removedDefaultIds = new Set<string>();
   /** Currently active project's embedded local packs (override same-ID global packs without polluting global). */
   private readonly activeLocalPacks = new Map<string, PolyExtensionPack>();
   /** Attached target script backends bound via `backendRegistry.register(...)` (inverts circular dependency). */
@@ -830,19 +827,12 @@ class ExtensionRegistry {
   private applyPersistedPatch(parsed: unknown): void {
     if (!parsed || typeof parsed !== 'object') return;
     const patch = parsed as PersistedPacksPatch;
-    if (Array.isArray(patch.removedIds)) {
-      for (const rid of patch.removedIds) {
-        if (typeof rid === 'string' && DEFAULT_PACK_JSON_BY_ID.has(rid)) {
-          this.removedDefaultIds.add(rid);
-          this.packs.delete(rid);
-        }
-      }
-    }
     if (Array.isArray(patch.packs)) {
       for (const item of patch.packs) {
         try {
           const valid = validateExtensionPack(item);
-          this.removedDefaultIds.delete(valid.id);
+          // Factory seed packs from `src/packs/` are strictly read-only in the global catalog.
+          if (this.isSeedPackId(valid.id)) continue;
           this.register(valid, false);
         } catch {
           // ignore corrupted entry
@@ -876,27 +866,29 @@ class ExtensionRegistry {
   }
 
   /**
-   * Returns true if `pack` is byte-identical to an unmodified default seed pack in `src/packs/`.
-   * Pure content equality (zero privileged built-in identity): used only to skip redundant
-   * IndexedDB diff copies for unchanged default seed packs.
+   * Returns true if `packId` belongs to the read-only factory seed catalog discovered from `src/packs/`.
+   * Derived dynamically from `DEFAULT_EXTENSION_PACKS` (zero `builtin` protocol field, zero hardcoded IDs).
    */
+  isSeedPackId(packId: string): boolean {
+    return DEFAULT_PACK_JSON_BY_ID.has(packId);
+  }
+
+  /** Returns true if `pack` is byte-identical to an unmodified factory seed pack in `src/packs/`. */
   isSameAsDefault(pack: PolyExtensionPack): boolean {
     const defaultJson = DEFAULT_PACK_JSON_BY_ID.get(pack.id);
     return defaultJson !== undefined && defaultJson === JSON.stringify(pack);
   }
 
-  /** Returns true if the global pack catalog has any additions, overrides, or removals relative to defaults. */
+  /** Returns true if the global pack catalog has any user-added custom global packs. */
   hasCatalogChanges(): boolean {
     this.ensureInitialized();
-    if (this.removedDefaultIds.size > 0) return true;
     for (const p of this.packs.values()) {
-      if (!this.isSameAsDefault(p)) return true;
+      if (!this.isSeedPackId(p.id)) return true;
     }
     return false;
   }
 
   register(pack: PolyExtensionPack, persist = true): void {
-    this.removedDefaultIds.delete(pack.id);
     this.packs.set(pack.id, pack);
     if (!this.activeLocalPacks.has(pack.id)) {
       registerPackIntoBlocklyAndGenerators(pack, this.attachedBackends.values());
@@ -973,31 +965,36 @@ class ExtensionRegistry {
     return validateExtensionPack(raw);
   }
 
-  /** Imports a new global pack or updates an existing pack with the same ID (100% equal rights). */
+  /**
+   * Imports a new custom global pack or updates an existing user-created global pack with the same ID.
+   * Factory seed packs from `src/packs/` are strictly read-only in the global catalog.
+   */
   importPack(raw: unknown): PolyExtensionPack {
     this.ensureInitialized();
     const valid = validateExtensionPack(raw);
+    if (this.isSeedPackId(valid.id)) {
+      throw new Error(
+        `出厂默认扩展包「${valid.id}」为只读，无法在全局库修改或覆盖；如需定制请先克隆为新 ID，或保存为单个项目的私有包。`,
+      );
+    }
     this.register(valid, true);
     return valid;
   }
 
-  /** Removes any pack from the global catalog (zero built-in lock). */
+  /** Removes a user custom pack from the global catalog (factory seed packs are strictly read-only). */
   removePack(packId: string): boolean {
     this.ensureInitialized();
+    if (this.isSeedPackId(packId)) return false;
     if (!this.packs.has(packId)) return false;
     this.packs.delete(packId);
-    if (DEFAULT_PACK_JSON_BY_ID.has(packId)) {
-      this.removedDefaultIds.add(packId);
-    }
     this.persistCatalogPatch();
     return true;
   }
 
-  /** Restores the global pack catalog to factory defaults from `src/packs/`. */
+  /** Clears all custom global packs and restores the factory seed catalog from `src/packs/`. */
   resetToDefaults(): void {
     this.ensureInitialized();
     this.packs.clear();
-    this.removedDefaultIds.clear();
     for (const pack of DEFAULT_EXTENSION_PACKS) {
       this.register(pack, false);
     }
@@ -1005,19 +1002,17 @@ class ExtensionRegistry {
   }
 
   private persistCatalogPatch(): void {
-    const changedPacks = Array.from(this.packs.values()).filter(
-      (p) => !this.isSameAsDefault(p),
+    const customPacks = Array.from(this.packs.values()).filter(
+      (p) => !this.isSeedPackId(p.id),
     );
-    const removedIds = Array.from(this.removedDefaultIds);
 
-    if (changedPacks.length === 0 && removedIds.length === 0) {
+    if (customPacks.length === 0) {
       void idbDelete(STORAGE_GLOBAL_EXTENSIONS_KEY);
       return;
     }
 
     void idbSet<PersistedPacksPatch>(STORAGE_GLOBAL_EXTENSIONS_KEY, {
-      packs: changedPacks,
-      removedIds,
+      packs: customPacks,
     });
   }
 

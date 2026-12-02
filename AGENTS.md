@@ -8,7 +8,7 @@
 ## 1. 最高层架构方向红线
 
 1. **核心极简与单向无环（Layer 0 + Layer 0.5）**：`src/core/` 仅承载零外部依赖的纯语言原语（Layer 0）与语言无关、包无关的引擎抽象，`src/workers/` 仅承载跨语言共用的单句柄单轨协程宿主契约（Layer 0.5）；核心与宿主调度器严禁硬编码具体语言、扩展包 ID、板型 ID 或专有外设通道，注册表保持单向无环依赖。
-2. **包彻底外置、平权且零代码内嵌**：所有扩展包（标准目录 `pack.polyext.json` + 独立 `mock/` 与 `libs/` 真实脚本，归档为 `.polyext.zip`；零脚本纯模板包可单文件 `.polyext.json`）、板型（`.polyboard.json`）、演示工程（`src/demos/`）与模板均为同构成品资产，严禁 `builtin` 特权字段与硬编码常量；`project.polyblock.json` 严禁 JSON 套 JSON 内嵌包或板型正文，`pack.polyext.json` 严禁内嵌 `sources` 代码字符串。
+2. **包彻底外置、协议同构、出厂只读且零代码内嵌**：所有扩展包（标准目录 `pack.polyext.json` + 独立 `mock/` 与 `libs/` 真实脚本，归档为 `.polyext.zip`；零脚本纯模板包可单文件 `.polyext.json`）、板型（`.polyboard.json`）、演示工程（`src/demos/`）与模板均为同构成品资产，严禁 `builtin` 协议字段与硬编码包 ID 常量；`src/packs/` 出厂种子扩展包在应用全局库中严格只读（仅支持查看源码、导出、克隆为新包或在单个项目内私有定制，要修改出厂包须改源码）；`project.polyblock.json` 严禁 JSON 套 JSON 内嵌包或板型正文，`pack.polyext.json` 严禁内嵌 `sources` 代码字符串。
 3. **目标语言彻底插件化且物理外置（`LanguagePlugin`）**：每种目标语言高内聚于独立的 `src/plugins/languages/<lang>/`（方言 + 后端 + 可选运行器与 Worker），由应用入口由外向内注册至 `backendRegistry`；`src/core/` 与 `src/workers/` 严禁出现具体语言文件或反向 `import src/plugins/`；全语言插件平权，UI 响应式消费，仅导出型语言自动优雅降级。
 4. **纯代码与无魔法生成**：严禁通过 Blockly `provideFunction_` 注入隐藏辅助函数或隐式类型兜底；原生积木引入必须通过全注册语言准入审查；上述架构红线同步固化在自动化门禁测试中随 `npm test` 拦断回流。
 

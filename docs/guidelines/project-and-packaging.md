@@ -4,13 +4,16 @@
 
 ---
 
-## 1. 全资产标准目录化与彻底平权（零 `isBuiltin` 特权）
+## 1. 全资产标准目录化、协议同构与出厂种子包只读保护
 
-- `src/packs/<id>/`、`src/boards/*.polyboard.json`、`src/demos/<demo>/` 与 `src/templates/` 仅作为**出厂默认种子清单**，与用户导出文件保持 100% 同构，经统一 `manifest.json` 顺序清单与同一套校验器加载。
-- **彻底禁止 `builtin` 字段与特权判定**：
+- `src/packs/<id>/`、`src/boards/*.polyboard.json`、`src/demos/<demo>/` 与 `src/templates/` 作为**出厂默认种子清单**，与用户导出文件保持 100% 同构，经统一 `manifest.json` 顺序清单与同一套校验器加载。
+- **严禁 `builtin` 协议字段与硬编码包/板型 ID 常量**：
   - 便携 JSON 协议严禁出现 `builtin` 字段；
-  - 运行时与 UI 严禁区分“内置包 vs 自定义包”，严禁保留 `RT_PACK` / `VIRTUAL_BOARD_PACK` / `CAP_RT*` / `'generic-script'` 等硬编码包/板型 ID 常量。
-- **全局库完全平权**：任意扩展包与板型均享有同等操作权（查看源码、附加库源码、同 ID 覆盖升级、导出、移除；板型仅限至少保留 1 个），通过差分持久化 +「恢复默认」还原出厂种子；恢复默认时同步清理项目中失效的自定义全局包/板型引用。
+  - 核心引擎、编译器与 UI 严禁保留 `RT_PACK` / `LOGGER_PACK` / `VIRTUAL_BOARD_PACK` / `CLOCK_TIMER_PACK` / `CAP_RT*` / `'generic-script'` 等硬编码包/板型 ID 常量。
+- **出厂种子扩展包全局只读（要修改出厂包须改源码）**：
+  - `extensionRegistry` 动态根据运行时从 `src/packs/` 发现的默认种子集合判定 `isSeedPackId(id)`（零硬编码 ID）；
+  - 出厂种子包在全局库中**严格只读不可原位编辑、不可热覆盖脚本、不可删除、不可同 ID 导入覆盖**；应用内仅支持查看源码、导出 `.polyext.zip`、**克隆为新 ID 自定义包**，或在**单个项目内复制/锁定为项目私有包**（隔离于单项目，绝不污染全局库）；
+  - 用户自建/导入的自定义全局包与项目私有包享有完整可视化编辑、脚本源码在线修改、`libs[]` 增量重扫、回形针热覆盖与移除权；「恢复默认」清理用户自定义全局包及板型差分。
 - **板型开放语言校验**：`validateTargetProfile` 仅对 `defaultLanguage` 执行开放标识符格式校验（`^[a-z][a-z0-9_-]{0,23}$`），不在加载阶段提前强转，实例化工程时再按当前已注册语言插件归一化，确保指向热注册或未来语言的板型规格无损保留。
 
 ---

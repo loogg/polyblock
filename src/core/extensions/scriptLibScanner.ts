@@ -101,6 +101,74 @@ export interface BuildPackFromLibsOptions {
   functions: ScannedLibFunction[];
 }
 
+export interface BuildLibBlockDefOptions {
+  packId: string;
+  packName: string;
+  fn: Pick<ScannedLibFunction, 'moduleName' | 'funcName' | 'params' | 'kind' | 'label'>;
+  availableLanguages: ScriptLanguageId[];
+  /** Optional explicit block type override (used when preserving existing block type during rescan). */
+  blockType?: string;
+}
+
+/**
+ * Builds a single declarative `ExtensionBlockDef` calling `moduleName.funcName(...)` across
+ * all registered languages present in `availableLanguages`.
+ */
+export function buildLibFunctionBlockDef(
+  opts: BuildLibBlockDefOptions,
+): ExtensionBlockDef {
+  const { packId, packName, fn, availableLanguages } = opts;
+  const safeId = packId.replace(/-/g, '_');
+  const blockType =
+    opts.blockType ||
+    `ext_${safeId}_${fn.moduleName.replace(/[^A-Za-z0-9_]/g, '_')}_${fn.funcName}`;
+  const args0: Array<Record<string, unknown>> = [];
+  const shadows: Record<
+    string,
+    { type: 'math_number' | 'text'; value: number | string }
+  > = {};
+  const paramParts: string[] = [];
+  const callPlaceholders: string[] = [];
+
+  fn.params.forEach((p, idx) => {
+    const argName = `ARG${idx + 1}`;
+    args0.push({ type: 'input_value', name: argName });
+    shadows[argName] = { type: 'text', value: '' };
+    paramParts.push(`${p} %${idx + 1}`);
+    callPlaceholders.push(`{{${argName}}}`);
+  });
+
+  const msgBase = fn.label.trim() || `${fn.moduleName}.${fn.funcName}`;
+  const message0 =
+    paramParts.length > 0 ? `${msgBase} ${paramParts.join(' ')}` : msgBase;
+  const code: NonNullable<ExtensionBlockDef['code']> = {};
+  for (const lang of availableLanguages) {
+    const binding = backendRegistry.tryGetDialect(lang)?.libBinding;
+    if (binding) {
+      code[lang] = {
+        template: binding.formatCall(
+          fn.moduleName,
+          fn.funcName,
+          callPlaceholders,
+        ),
+      };
+    }
+  }
+
+  return {
+    type: blockType,
+    kind: fn.kind,
+    ...(fn.kind === 'value' ? { outputType: null } : {}),
+    message0,
+    ...(args0.length > 0 ? { args0 } : {}),
+    inputsInline: true,
+    ...(Object.keys(shadows).length > 0 ? { shadows } : {}),
+    tooltip: `调用库模块 ${fn.moduleName}.${fn.funcName}(${fn.params.join(', ')})`,
+    keywords: `${packName} ${fn.moduleName} ${fn.funcName} ${msgBase}`,
+    code,
+  };
+}
+
 /**
  * Generates a clean, valid single-track `.polyext.json` (`PolyExtensionPack`) from uploaded
  * script library files and user-reviewed candidate functions across all registered languages.
@@ -158,53 +226,16 @@ export function buildExtensionPackFromScriptLibs(
   }
 
   const blocks: ExtensionBlockDef[] = selectedFns.map((fn) => {
-    const blockType = `ext_${safeId.replace(/-/g, '_')}_${fn.moduleName.replace(/[^A-Za-z0-9_]/g, '_')}_${fn.funcName}`;
-    const args0: Array<Record<string, unknown>> = [];
-    const shadows: Record<
-      string,
-      { type: 'math_number' | 'text'; value: number | string }
-    > = {};
-    const paramParts: string[] = [];
-    const callPlaceholders: string[] = [];
-
-    fn.params.forEach((p, idx) => {
-      const argName = `ARG${idx + 1}`;
-      args0.push({ type: 'input_value', name: argName });
-      shadows[argName] = { type: 'text', value: '' };
-      paramParts.push(`${p} %${idx + 1}`);
-      callPlaceholders.push(`{{${argName}}}`);
-    });
-
-    const msgBase = fn.label.trim() || `${fn.moduleName}.${fn.funcName}`;
-    const message0 =
-      paramParts.length > 0 ? `${msgBase} ${paramParts.join(' ')}` : msgBase;
     const modEntry = libMap.get(fn.moduleName);
-    const code: NonNullable<ExtensionBlockDef['code']> = {};
-    for (const lang of supportedIds) {
-      const binding = backendRegistry.getDialect(lang).libBinding;
-      if (modEntry?.sources[lang] && binding) {
-        code[lang] = {
-          template: binding.formatCall(
-            fn.moduleName,
-            fn.funcName,
-            callPlaceholders,
-          ),
-        };
-      }
-    }
-
-    return {
-      type: blockType,
-      kind: fn.kind,
-      ...(fn.kind === 'value' ? { outputType: null } : {}),
-      message0,
-      ...(args0.length > 0 ? { args0 } : {}),
-      inputsInline: true,
-      ...(Object.keys(shadows).length > 0 ? { shadows } : {}),
-      tooltip: `调用库模块 ${fn.moduleName}.${fn.funcName}(${fn.params.join(', ')})`,
-      keywords: `${opts.packName} ${fn.moduleName} ${fn.funcName} ${msgBase}`,
-      code,
-    };
+    const availableLanguages = supportedIds.filter((lang) =>
+      Boolean(modEntry?.sources[lang]),
+    );
+    return buildLibFunctionBlockDef({
+      packId: safeId,
+      packName: opts.packName,
+      fn,
+      availableLanguages,
+    });
   });
 
   const importsObj: PolyExtensionPack['imports'] = hasAnyImports

@@ -76,7 +76,23 @@ import {
   parseImportedProjectFiles,
   parseImportedPureProjectFile,
 } from '../export/projectArchive';
-import { mergeAttachedScriptFilesToPack } from '../extensions/scriptLibScanner';
+import {
+  applyPackLibRescanPlan,
+  computePackLibRescanPlan,
+} from '../extensions/libRescan';
+import {
+  buildExtensionPackFromScriptLibs,
+  mergeAttachedScriptFilesToPack,
+  scanScriptLibraryFile,
+} from '../extensions/scriptLibScanner';
+import {
+  buildDefaultImportsForModule,
+  clonePackForStudio,
+  createBlankPackDraft,
+  renamePackIdWithSmartSync,
+  renderBlockPreviewCode,
+  resolvePreferredModuleName,
+} from '../../components/packStudio/packStudioTypes';
 import { buildZipBytes } from '../export/zipWriter';
 import {
   DEMO_PROJECTS,
@@ -344,29 +360,48 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
     ws.dispose();
   });
 
-  it('treats all .polyext.json packs with equal rights (override default, snapshot in .polyblock.zip, remove, reset, and generate code)', async () => {
+  it('enforces read-only protection on factory seed packs in global catalog, allows project-local overrides & .polyblock.zip locking, and supports full CRUD on custom global packs', async () => {
     expect(() => validateExtensionPack({})).toThrow();
     try {
-      // Equal rights: importing a pack with an existing default ID (`virtual-board`) upgrades/overrides it cleanly
+      // Factory seed packs (`src/packs/`) are strictly read-only in the global catalog (zero `builtin` JSON field)
       const originalVb = getVbPack();
+      expect(extensionRegistry.isSeedPackId(originalVb.id)).toBe(true);
       expect(extensionRegistry.isSameAsDefault(originalVb)).toBe(true);
-      const upgradedVb = extensionRegistry.importPack({
+      expect(() =>
+        extensionRegistry.importPack({
+          ...originalVb,
+          packVersion: '2.5.0',
+          description: '试图覆盖全局出厂默认包',
+        }),
+      ).toThrow(/只读/);
+      expect(extensionRegistry.removePack('virtual-board')).toBe(false);
+      expect(extensionRegistry.get('virtual-board')?.packVersion).toBe(
+        originalVb.packVersion,
+      );
+      expect(extensionRegistry.hasCatalogChanges()).toBe(false);
+
+      // Project-local overrides MAY still lock/customize same-ID packs inside a single project without mutating global
+      const vbProj = instantiateProjectFromTemplate('virtual_board_demo');
+      const customLocalVb = extensionRegistry.validateProjectLocalPack({
         ...originalVb,
         packVersion: '2.5.0',
-        description: '用户定制升级版虚拟硬件板',
+        description: '项目级定制虚拟硬件板',
       });
-      expect(upgradedVb.packVersion).toBe('2.5.0');
-      expect(extensionRegistry.isSameAsDefault(upgradedVb)).toBe(false);
-      expect(extensionRegistry.hasCatalogChanges()).toBe(true);
+      const vbProjWithLocalOverride = {
+        ...vbProj,
+        localExtensions: [customLocalVb],
+      };
 
       // Pure .polyblock.json MUST stay 100% reference-only (ZERO inline packs/boards)
-      const vbProj = instantiateProjectFromTemplate('virtual_board_demo');
-      const pureJson = buildPureProjectJson(vbProj);
+      const pureJson = buildPureProjectJson(vbProjWithLocalOverride);
       expect('localExtensions' in pureJson).toBe(false);
       expect('localTargetProfile' in pureJson).toBe(false);
 
-      // Self-contained .polyblock.zip snapshots ALL referenced packs (incl. modified virtual-board + logger + clock-timer) + board
-      const archive = buildProjectArchiveBundle(vbProj, extensionRegistry.listAll());
+      // Self-contained .polyblock.zip snapshots ALL referenced packs (incl. project-overridden virtual-board@2.5.0) + board
+      const archive = buildProjectArchiveBundle(
+        vbProjWithLocalOverride,
+        extensionRegistry.listAll(),
+      );
       expect(archive.includedPackIds).toEqual(['clock-timer', 'logger', 'virtual-board']);
       expect(archive.includedBoardId).toBe('virtual-board-basic');
       const reimported = await parseImportedProjectArchive(
@@ -379,19 +414,20 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       ).toEqual(['clock-timer@1.0.0', 'logger@1.0.0', 'virtual-board@2.5.0']);
       expect(reimported.lockedBoardName).toBeTruthy();
 
-      // Equal rights: removing a default pack succeeds and resetToDefaults() restores it cleanly
-      expect(extensionRegistry.removePack('virtual-board')).toBe(true);
-      expect(extensionRegistry.get('virtual-board')).toBeUndefined();
-      extensionRegistry.resetToDefaults();
-      expect(extensionRegistry.get('virtual-board')?.packVersion).toBe(originalVb.packVersion);
-      expect(extensionRegistry.hasCatalogChanges()).toBe(false);
-
-      // Standard custom pack import, codegen & remove
+      // Standard custom global pack: import, edit/hot-update, codegen, remove & resetToDefaults
       const imported = extensionRegistry.importPack(
         SAMPLE_CUSTOM_EXTENSION_TEMPLATE,
       );
       expect(imported.id).toBe('my-robot-api');
+      expect(extensionRegistry.isSeedPackId(imported.id)).toBe(false);
+      expect(extensionRegistry.hasCatalogChanges()).toBe(true);
       expect('builtin' in imported).toBe(false);
+
+      const updatedCustom = extensionRegistry.importPack({
+        ...imported,
+        packVersion: '1.2.0',
+      });
+      expect(updatedCustom.packVersion).toBe('1.2.0');
 
       const ws = new Blockly.Workspace();
       Blockly.serialization.workspaces.load(
@@ -2426,5 +2462,177 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
         `${filePath}: language-specific workers belong under src/plugins/languages/<lang>/, not src/workers/`,
       ).not.toMatch(/^(lua|python|js)(\.worker|Sandbox)/i);
     }
+  });
+
+  it('performs incremental libs[] rescan preserving custom Chinese wording, adding new languages/functions, flagging removals safely, and supports Pack Studio create/clone helpers', () => {
+    // 1. Initial single-language Lua library pack
+    const initialLua = scanScriptLibraryFile(
+      'crc16.lua',
+      `local M = {}
+function M.calc(data)
+  return #data
+end
+function M.legacy_sum(a)
+  return a
+end
+return M
+`,
+    );
+    let pack = buildExtensionPackFromScriptLibs({
+      packId: 'crc-demo',
+      packName: 'CRC 算法库',
+      iconLabel: 'CRC',
+      color: '#10b981',
+      toolboxOrder: 140,
+      files: [initialLua],
+      functions: initialLua.scannedFunctions,
+    });
+
+    // User manually customizes block Chinese label & tooltip
+    const origCalcType = pack.sections[0].blocks[0].type;
+    pack.sections[0].blocks[0].message0 = '计算校验和 data %1';
+    pack.sections[0].blocks[0].tooltip = '自定义中文校验提示';
+
+    // 2. Attach Python + JS implementations (same signature -> language backfill ONLY, 100% preserves custom wording)
+    const pyFile = scanScriptLibraryFile(
+      'crc16.py',
+      `def calc(data):
+    return len(data)
+def legacy_sum(a):
+    return a
+`,
+    );
+    const jsFile = scanScriptLibraryFile(
+      'crc16.js',
+      `exports.calc = function(data) { return data.length; };
+exports.legacy_sum = function(a) { return a; };
+`,
+    );
+    const mergedLangs = mergeAttachedScriptFilesToPack(pack, [
+      { moduleName: pyFile.moduleName, language: pyFile.language, source: pyFile.source, role: 'entry' },
+      { moduleName: jsFile.moduleName, language: jsFile.language, source: jsFile.source, role: 'entry' },
+    ]).nextPack;
+
+    const langPlan = computePackLibRescanPlan(mergedLangs);
+    expect(langPlan.hasChanges).toBe(true);
+    expect(langPlan.added).toHaveLength(0);
+    expect(langPlan.removed).toHaveLength(0);
+    expect(langPlan.changed).toHaveLength(2);
+    expect(langPlan.changed[0].paramsChanged).toBe(false);
+    expect(langPlan.changed[0].addedLanguages).toEqual(['python', 'js']);
+
+    pack = applyPackLibRescanPlan(mergedLangs, langPlan);
+    expect(pack.sections[0].blocks[0].message0).toBe('计算校验和 data %1');
+    expect(pack.sections[0].blocks[0].tooltip).toBe('自定义中文校验提示');
+    expect(pack.sections[0].blocks[0].code?.python?.template).toBe('crc16.calc({{ARG1}})');
+    expect(pack.sections[0].blocks[0].code?.js?.template).toBe('crc16.calc({{ARG1}})');
+    expect(pack.imports?.python).toContain('import crc16');
+    expect(pack.imports?.js).toContain('const crc16 = require("crc16");');
+
+    // 3. Signature change (`calc` gains `init_val`) + new function (`verify`) + removed function (`legacy_sum`)
+    const updatedLua = scanScriptLibraryFile(
+      'crc16.lua',
+      `local M = {}
+function M.calc(data, init_val)
+  return #data + init_val
+end
+function M.verify(data, expected)
+  return #data == expected
+end
+return M
+`,
+    );
+    const updatedPy = scanScriptLibraryFile(
+      'crc16.py',
+      `def calc(data, init_val):
+    return len(data) + init_val
+def verify(data, expected):
+    return len(data) == expected
+`,
+    );
+    const updatedJs = scanScriptLibraryFile(
+      'crc16.js',
+      `exports.calc = function(data, init_val) { return data.length + init_val; };
+exports.verify = function(data, expected) { return data.length === expected; };
+`,
+    );
+    const afterUpdate = mergeAttachedScriptFilesToPack(pack, [
+      { moduleName: 'crc16', language: 'lua', source: updatedLua.source, role: 'entry' },
+      { moduleName: 'crc16', language: 'python', source: updatedPy.source, role: 'entry' },
+      { moduleName: 'crc16', language: 'js', source: updatedJs.source, role: 'entry' },
+    ]).nextPack;
+
+    const sigPlan = computePackLibRescanPlan(afterUpdate);
+    expect(sigPlan.added.map((a) => a.id)).toEqual(['crc16.verify']);
+    expect(sigPlan.added[0].selected).toBe(true);
+    expect(sigPlan.changed.map((c) => c.id)).toEqual(['crc16.calc']);
+    expect(sigPlan.changed[0].paramsChanged).toBe(true);
+    expect(sigPlan.changed[0].prevParamCount).toBe(1);
+    expect(sigPlan.changed[0].nextParams).toEqual(['data', 'init_val']);
+    expect(sigPlan.changed[0].currentLabel).toBe('计算校验和');
+    expect(sigPlan.removed.map((r) => r.id)).toEqual(['crc16.legacy_sum']);
+    expect(sigPlan.removed[0].selected).toBe(false); // safe default: never auto-delete blocks
+
+    const synced = applyPackLibRescanPlan(afterUpdate, sigPlan);
+    // Original calc block keeps its exact type, custom Chinese prefix, and custom tooltip while upgrading params to 2
+    const calcBlk = synced.sections[0].blocks.find((b) => b.type === origCalcType)!;
+    expect(calcBlk.message0).toBe('计算校验和 data %1 init_val %2');
+    expect(calcBlk.tooltip).toBe('自定义中文校验提示');
+    expect(calcBlk.code?.lua?.template).toBe('crc16.calc({{ARG1}}, {{ARG2}})');
+    // Unselected removed block stays intact; newly added verify block is appended
+    expect(synced.sections[0].blocks.some((b) => b.type.endsWith('_legacy_sum'))).toBe(true);
+    expect(synced.sections[0].blocks.some((b) => b.type.endsWith('_verify'))).toBe(true);
+
+    // 4. Pack Studio helpers: createBlankPackDraft + clonePackForStudio (global clone vs project override) + preview
+    const existingIds = new Set(extensionRegistry.listAll().map((p) => p.id));
+    const blank = validateExtensionPack(createBlankPackDraft(existingIds));
+    expect(extensionRegistry.isSeedPackId(blank.id)).toBe(false);
+    expect(renderBlockPreviewCode(blank.sections[0].blocks[0], 'lua')).toContain('.action(1)');
+
+    const loggerSeed = extensionRegistry.get('logger')!;
+    const globalClone = validateExtensionPack(
+      clonePackForStudio(loggerSeed, existingIds, false),
+    );
+    expect(globalClone.id).toBe('logger-custom');
+    expect(extensionRegistry.isSeedPackId(globalClone.id)).toBe(false);
+    expect(globalClone.sections[0].blocks[0].type).not.toBe(
+      loggerSeed.sections[0].blocks[0].type,
+    );
+
+    const projectOverrideClone = validateExtensionPack(
+      clonePackForStudio(loggerSeed, existingIds, true),
+    );
+    expect(projectOverrideClone.id).toBe('logger');
+    expect(projectOverrideClone.sections[0].blocks[0].type).toBe(
+      loggerSeed.sections[0].blocks[0].type,
+    );
+
+    // 5. Smart ID rename sync: create mode auto-updates untouched placeholder imports & starter block, preserves manual edits; clone mode never mutates imports
+    const renamedCreate = renamePackIdWithSmartSync(blank, 'sensor-demo', true);
+    expect(renamedCreate.id).toBe('sensor-demo');
+    expect(renamedCreate.imports?.lua).toEqual(['local sensor_demo = require("sensor_demo")']);
+    expect(renamedCreate.imports?.python).toEqual(['import sensor_demo']);
+    expect(renamedCreate.imports?.js).toEqual(['const sensor_demo = require("sensor_demo");']);
+    expect(renamedCreate.sections[0].blocks[0].type).toBe('ext_sensor_demo_action');
+    expect(renamedCreate.sections[0].blocks[0].code?.lua?.template).toBe(
+      'sensor_demo.action({{VALUE}})',
+    );
+
+    // User manually customizes Python import -> subsequent ID rename must NOT overwrite Python while still syncing untouched Lua/JS
+    const withCustomPyImport = {
+      ...renamedCreate,
+      imports: { ...renamedCreate.imports, python: ['import custom_hw'] },
+    };
+    const renamedAgain = renamePackIdWithSmartSync(withCustomPyImport, 'imu-driver', true);
+    expect(renamedAgain.imports?.lua).toEqual(['local imu_driver = require("imu_driver")']);
+    expect(renamedAgain.imports?.python).toEqual(['import custom_hw']);
+    expect(renamedAgain.imports?.js).toEqual(['const imu_driver = require("imu_driver");']);
+
+    // Clone mode (`syncDefaultPlaceholders = false`) preserves original firmware module imports untouched
+    const renamedClone = renamePackIdWithSmartSync(globalClone, 'my-brand-logger', false);
+    expect(renamedClone.id).toBe('my-brand-logger');
+    expect(renamedClone.imports?.lua).toEqual(['local logger = require("logger")']);
+    expect(resolvePreferredModuleName(renamedClone)).toBe('logger');
+    expect(buildDefaultImportsForModule('my_mod').python).toEqual(['import my_mod']);
   });
 });

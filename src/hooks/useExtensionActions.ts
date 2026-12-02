@@ -21,6 +21,10 @@ import {
   setActiveScriptVarInitials,
 } from '../core/blocks/workspaceContextBridge';
 import { targetProfileRegistry } from '../core/capabilities/registry';
+import {
+  computePackLibRescanPlan,
+  type LibRescanDiffPlan,
+} from '../core/extensions/libRescan';
 import { resolveProjectModules } from '../core/extensions/moduleResolver';
 import {
   extensionRegistry,
@@ -63,6 +67,12 @@ export interface UseExtensionActionsOptions {
     ws: Blockly.WorkspaceSvg,
     lang: ScriptLanguageId,
   ) => GeneratedCodeResult;
+  onLibRescanAvailable?: (req: {
+    pack: PolyExtensionPack;
+    scope: 'global' | 'project';
+    projectId?: string;
+    plan: LibRescanDiffPlan;
+  }) => void;
   notify: (msg: string) => void;
 }
 
@@ -77,6 +87,7 @@ export function useExtensionActions({
   languageRef,
   workbenchRef,
   regenerateFromWorkspace,
+  onLibRescanAvailable,
   notify,
 }: UseExtensionActionsOptions) {
   const [extRevision, setExtRevision] = useState<number>(0);
@@ -409,6 +420,19 @@ export function useExtensionActions({
         notify(
           `已热更新项目私有包「${validated.name}」的 ${parts.join(' 与 ') || '脚本源码'}`,
         );
+        if (merged.updatedLibModules.length > 0 && onLibRescanAvailable) {
+          const plan = computePackLibRescanPlan(validated, {
+            targetModules: merged.updatedLibModules,
+          });
+          if (plan.hasChanges) {
+            onLibRescanAvailable({
+              pack: validated,
+              scope: 'project',
+              projectId,
+              plan,
+            });
+          }
+        }
       } catch (err) {
         notify(
           `更新脚本源码失败：${err instanceof Error ? err.message : String(err)}`,
@@ -418,6 +442,7 @@ export function useExtensionActions({
     [
       activeProjectIdRef,
       notify,
+      onLibRescanAvailable,
       setStore,
       storeRef,
       syncModuleConflictsAndRegenerate,
@@ -426,6 +451,12 @@ export function useExtensionActions({
 
   const handleAttachLibsToGlobalPack = useCallback(
     (packId: string, files: UploadedScriptLibFile[]) => {
+      if (extensionRegistry.isSeedPackId(packId)) {
+        notify(
+          `出厂默认扩展包「${packId}」为只读，无法热覆盖；请克隆为新包或在单个项目内定制`,
+        );
+        return;
+      }
       const target = extensionRegistry.get(packId);
       if (!target) return;
       try {
@@ -456,13 +487,25 @@ export function useExtensionActions({
         notify(
           `已热更新全局扩展包「${updated.name}」的 ${parts.join(' 与 ') || '脚本源码'}`,
         );
+        if (merged.updatedLibModules.length > 0 && onLibRescanAvailable) {
+          const plan = computePackLibRescanPlan(updated, {
+            targetModules: merged.updatedLibModules,
+          });
+          if (plan.hasChanges) {
+            onLibRescanAvailable({
+              pack: updated,
+              scope: 'global',
+              plan,
+            });
+          }
+        }
       } catch (err) {
         notify(
           `更新脚本源码失败：${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },
-    [notify, storeRef, syncModuleConflictsAndRegenerate],
+    [notify, onLibRescanAvailable, storeRef, syncModuleConflictsAndRegenerate],
   );
 
   const handleApplyTargetProfile = useCallback(
@@ -595,6 +638,10 @@ export function useExtensionActions({
 
   const handleRemoveGlobalPack = useCallback(
     (packId: string) => {
+      if (extensionRegistry.isSeedPackId(packId)) {
+        notify(`出厂默认扩展包「${packId}」为只读，无法从全局库移除`);
+        return;
+      }
       const ok = extensionRegistry.removePack(packId);
       if (!ok) return;
       setExtRevision((r) => r + 1);

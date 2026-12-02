@@ -1,10 +1,13 @@
 import {
   AlertTriangle,
   CheckSquare,
+  Copy,
   Download,
   Eye,
   Globe,
+  Lock,
   Paperclip,
+  Pencil,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -14,6 +17,7 @@ import { hasCapability } from '../../core/capabilities/registry';
 import { inspectPackImportSourceMatch } from '../../core/extensions/moduleResolver';
 import {
   derivePackBadges,
+  extensionRegistry,
   formatPackPlacementSummary,
   formatSectionPlacement,
   getAllPackBlocks,
@@ -33,6 +37,8 @@ interface ExtensionPackRowProps {
   overriddenByLocal?: boolean;
   onViewSource: () => void;
   onToggleCapability: (capId: string) => void;
+  onEditLocal?: () => void;
+  onCopyToProject?: () => void;
   onAttachLibs?: () => void;
   onPromoteToGlobal?: () => void;
   onExportPack?: () => void;
@@ -48,6 +54,8 @@ export function ExtensionPackRow({
   overriddenByLocal = false,
   onViewSource,
   onToggleCapability,
+  onEditLocal,
+  onCopyToProject,
   onAttachLibs,
   onPromoteToGlobal,
   onExportPack,
@@ -57,6 +65,7 @@ export function ExtensionPackRow({
   const badges = derivePackBadges(pack);
   const placementLabel = formatPackPlacementSummary(pack);
   const sections = resolvePackSections(pack);
+  const isSeedPack = extensionRegistry.isSeedPackId(pack.id);
   const importMatch =
     variant === 'local' ? inspectPackImportSourceMatch(pack) : null;
 
@@ -129,7 +138,28 @@ export function ExtensionPackRow({
                 )}
               </div>
             ) : (
-              <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.name}</div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontWeight: 600,
+                  fontSize: 12.5,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>{pack.name}</span>
+                {isSeedPack && (
+                  <span
+                    className="count-badge"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10 }}
+                    title="出厂默认包全局只读；点击右侧「复制到本项目定制」可在当前项目私有覆盖"
+                  >
+                    <Lock size={9} />
+                    <span>出厂只读</span>
+                  </span>
+                )}
+              </div>
             )}
 
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
@@ -189,6 +219,42 @@ export function ExtensionPackRow({
             <Eye size={13} />
           </button>
 
+          {variant === 'local' && onEditLocal && (
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ padding: '4px 6px' }}
+              disabled={editingLocked}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再编辑私有扩展包'
+                  : '在可视化工作台中编辑此项目私有包（积木、多语言模板、源码与增量重扫）'
+              }
+              aria-label={`编辑私有包 ${pack.name}`}
+              onClick={onEditLocal}
+            >
+              <Pencil size={13} />
+            </button>
+          )}
+
+          {variant === 'global' && !overriddenByLocal && onCopyToProject && (
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ padding: '4px 6px' }}
+              disabled={editingLocked}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再复制扩展包'
+                  : '复制到本项目私有定制（不修改全局包，仅覆盖当前项目）'
+              }
+              aria-label={`复制 ${pack.name} 到本项目定制`}
+              onClick={onCopyToProject}
+            >
+              <Copy size={13} />
+            </button>
+          )}
+
           {variant === 'local' && onAttachLibs && (
             <button
               type="button"
@@ -198,7 +264,7 @@ export function ExtensionPackRow({
               title={
                 editingLocked
                   ? '请先停止当前运行再更新脚本源码'
-                  : `热更新单个 mock / libs 脚本源码 (${formatSupportedExtensionsLabel()}，同名自动覆盖无需压 zip)`
+                  : `热更新单个 mock / libs 脚本源码 (${formatSupportedExtensionsLabel()}，更新 libs[] 后自动检测增量重扫)`
               }
               aria-label={`热更新 ${pack.name} 脚本源码`}
               onClick={onAttachLibs}
@@ -207,7 +273,7 @@ export function ExtensionPackRow({
             </button>
           )}
 
-          {variant === 'local' && onPromoteToGlobal && (
+          {variant === 'local' && onPromoteToGlobal && !isSeedPack && (
             <button
               type="button"
               className="btn-ghost"
