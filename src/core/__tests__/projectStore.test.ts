@@ -28,6 +28,7 @@ import {
   duplicateScriptInHandle,
   getActiveHandle,
   getHandleChannelPoolConfig,
+  getProjectHandleLimitStatus,
   hydrateWorkspaceStoreFromIndexedDb,
   instantiateProjectFromTemplate,
   loadWorkspaceStore,
@@ -480,5 +481,64 @@ describe('v3 Three-Tier Project -> Handle -> Script Store & Target Profiles', ()
         });
       }
     }
+  });
+
+  it('computes TargetProfile.maxHandles quota status accurately across normal, at-limit, downgraded-board exceeded, and project-locked board cases', () => {
+    // starter_suite uses generic-script (maxHandles = 4) and starts with 3 handles
+    let proj = instantiateProjectFromTemplate('starter_suite');
+    const st3 = getProjectHandleLimitStatus(proj);
+    expect(st3.currentCount).toBe(3);
+    expect(st3.maxHandles).toBe(4);
+    expect(st3.atLimit).toBe(false);
+    expect(st3.exceeded).toBe(false);
+
+    // Reaching 4/4 hits exact limit (`atLimit = true`, `exceeded = false`)
+    proj = addHandleToProject(proj, 'worker_4');
+    const st4 = getProjectHandleLimitStatus(proj);
+    expect(st4.currentCount).toBe(4);
+    expect(st4.atLimit).toBe(true);
+    expect(st4.exceeded).toBe(false);
+
+    // Switching to embedded-rt (maxHandles = 8) re-opens capacity cleanly
+    const rtBoard = targetProfileRegistry.get('embedded-rt');
+    proj = applyTargetProfileToProject(proj, rtBoard);
+    expect(getProjectHandleLimitStatus(proj)).toMatchObject({
+      currentCount: 4,
+      maxHandles: 8,
+      atLimit: false,
+      exceeded: false,
+    });
+
+    // Adding a 5th handle and downgrading back to generic-script (maxHandles = 4) preserves all 5 handles and flags exceeded
+    proj = addHandleToProject(proj, 'worker_5');
+    const genericBoard = targetProfileRegistry.get('generic-script');
+    proj = applyTargetProfileToProject(proj, genericBoard);
+    expect(proj.handles).toHaveLength(5);
+    expect(getProjectHandleLimitStatus(proj)).toMatchObject({
+      currentCount: 5,
+      maxHandles: 4,
+      atLimit: true,
+      exceeded: true,
+    });
+
+    // Project-locked localTargetProfile overrides global board maxHandles cleanly
+    const lockedSmallBoard = {
+      ...genericBoard,
+      id: 'tiny-node-board',
+      name: '单句柄精简节点',
+      maxHandles: 2,
+    };
+    const withLocked = {
+      ...proj,
+      targetProfileId: lockedSmallBoard.id,
+      localTargetProfile: lockedSmallBoard,
+    };
+    expect(getProjectHandleLimitStatus(withLocked)).toMatchObject({
+      currentCount: 5,
+      maxHandles: 2,
+      profileName: '单句柄精简节点',
+      atLimit: true,
+      exceeded: true,
+    });
   });
 });

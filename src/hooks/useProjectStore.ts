@@ -66,6 +66,7 @@ import {
   getActiveScript,
   getAllHandleChannelPoolConfigs,
   getHandleChannelPoolConfig,
+  getProjectHandleLimitStatus,
   instantiateProjectFromTemplate,
   loadWorkspaceStore,
   makeUniqueProjectName,
@@ -626,6 +627,17 @@ export function useProjectStore({
   const handleAddHandle = useCallback(
     (projectId?: string) => {
       const targetProjId = projectId ?? activeProjectIdRef.current;
+      const targetProj = storeRef.current.projects.find(
+        (p) => p.id === targetProjId,
+      );
+      if (!targetProj) return;
+      const limit = getProjectHandleLimitStatus(targetProj);
+      if (limit.atLimit) {
+        notify(
+          `当前目标板型「${limit.profileName}」最多支持 ${limit.maxHandles} 个隔离句柄（已有 ${limit.currentCount}/${limit.maxHandles}）；如需更多句柄请先切换板型或精简现有句柄。`,
+        );
+        return;
+      }
       const isTargetActive = targetProjId === activeProjectIdRef.current;
       if (isTargetActive) executionBridgeRef.current.stopIfRunning();
       const base = isTargetActive
@@ -638,10 +650,11 @@ export function useProjectStore({
       if (isTargetActive) {
         mountScriptIntoCanvas(nextStore);
       }
-      const createdH = getActiveHandle(
-        nextStore.projects.find((p) => p.id === targetProjId)!,
+      const updatedProj = nextStore.projects.find((p) => p.id === targetProjId)!;
+      const createdH = getActiveHandle(updatedProj);
+      notify(
+        `已新建独立隔离句柄：${createdH.name}（${updatedProj.handles.length}/${limit.maxHandles}）`,
       );
-      notify(`已新建独立隔离句柄：${createdH.name}`);
     },
     [executionBridgeRef, flushActiveCanvasIntoStore, mountScriptIntoCanvas, notify],
   );
@@ -659,6 +672,15 @@ export function useProjectStore({
 
   const handleDuplicateHandle = useCallback(
     (projectId: string, handleId: string) => {
+      const targetProj = storeRef.current.projects.find((p) => p.id === projectId);
+      if (!targetProj) return;
+      const limit = getProjectHandleLimitStatus(targetProj);
+      if (limit.atLimit) {
+        notify(
+          `当前目标板型「${limit.profileName}」最多支持 ${limit.maxHandles} 个隔离句柄（已有 ${limit.currentCount}/${limit.maxHandles}），无法继续复制；请先切换板型或精简句柄。`,
+        );
+        return;
+      }
       const isTargetActive = projectId === activeProjectIdRef.current;
       if (isTargetActive) executionBridgeRef.current.stopIfRunning();
       const base = isTargetActive
@@ -669,7 +691,10 @@ export function useProjectStore({
       );
       setStore(nextStore);
       if (isTargetActive) mountScriptIntoCanvas(nextStore);
-      notify('已复制隔离句柄');
+      const updatedProj = nextStore.projects.find((p) => p.id === projectId)!;
+      notify(
+        `已复制隔离句柄（${updatedProj.handles.length}/${limit.maxHandles}）`,
+      );
     },
     [executionBridgeRef, flushActiveCanvasIntoStore, mountScriptIntoCanvas, notify],
   );

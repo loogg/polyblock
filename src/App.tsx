@@ -35,6 +35,7 @@ import { TopBar } from './components/TopBar';
 import type { ChannelAliasPromptRequest } from './core/blocks/workspaceContextBridge';
 import { targetProfileRegistry } from './core/capabilities/registry';
 import { extensionRegistry } from './core/extensions/registry';
+import { getProjectHandleLimitStatus } from './core/projects/store';
 import { useExecutionController } from './hooks/useExecutionController';
 import { useExtensionActions } from './hooks/useExtensionActions';
 import {
@@ -397,6 +398,7 @@ export function App() {
                   project={activeProject}
                   activeHandleId={activeHandle.id}
                   activeScriptId={activeScript.id}
+                  handleLimit={getProjectHandleLimitStatus(activeProject)}
                   language={language}
                   extension={activeBackend.extension}
                   viewingSharedModule={viewingSharedModule}
@@ -432,6 +434,7 @@ export function App() {
                 <ScriptTabBar
                   handles={activeProject.handles}
                   activeHandle={activeHandle}
+                  handleLimit={getProjectHandleLimitStatus(activeProject)}
                   scripts={activeHandle.scripts}
                   activeScriptId={activeScript.id}
                   entryScriptId={activeHandle.entryScriptId}

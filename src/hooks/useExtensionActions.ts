@@ -542,7 +542,13 @@ export function useExtensionActions({
         );
       }
 
-      notify(`已为「${curProj.name}」应用板型规格「${profile.name}」`);
+      if (curProj.handles.length > profile.maxHandles) {
+        notify(
+          `已为「${curProj.name}」应用板型规格「${profile.name}」（注意：当前工程已有 ${curProj.handles.length} 个句柄，超出板型上限 ${profile.maxHandles}，已有句柄已完整保留，建议精简或改选高上限板型）`,
+        );
+      } else {
+        notify(`已为「${curProj.name}」应用板型规格「${profile.name}」`);
+      }
     },
     [
       activeProjectIdRef,

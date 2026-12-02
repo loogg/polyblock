@@ -268,8 +268,17 @@ export function ProjectsPage({
 
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                   {profile.name} · {getLanguageDialect(proj.language).displayName} ·{' '}
-                  {proj.handles.length} 句柄 · {totalScripts} 脚本 ·{' '}
-                  {proj.enabledCapabilities.length} 能力
+                  <span
+                    style={
+                      proj.handles.length > profile.maxHandles
+                        ? { color: 'var(--warning)', fontWeight: 600 }
+                        : undefined
+                    }
+                    title={`目标板型「${profile.name}」句柄上限：${profile.maxHandles}`}
+                  >
+                    {proj.handles.length}/{profile.maxHandles} 句柄
+                  </span>{' '}
+                  · {totalScripts} 脚本 · {proj.enabledCapabilities.length} 能力
                   {(proj.localExtensions?.length ?? 0) > 0
                     ? ` · ${proj.localExtensions!.length} 项目包`
                     : ''}

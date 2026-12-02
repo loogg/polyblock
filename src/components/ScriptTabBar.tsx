@@ -14,12 +14,16 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ResolvedHandleChannelPoolSpec } from '../core/extensions/types';
-import { formatHandleChannelPoolsSummary } from '../core/projects/store';
+import {
+  formatHandleChannelPoolsSummary,
+  type ProjectHandleLimitStatus,
+} from '../core/projects/store';
 import type { ProjectScript, RuntimeHandle } from '../types/project';
 
 interface ScriptTabBarProps {
   handles: RuntimeHandle[];
   activeHandle: RuntimeHandle;
+  handleLimit?: ProjectHandleLimitStatus;
   scripts: ProjectScript[];
   activeScriptId: string;
   entryScriptId: string;
@@ -52,6 +56,7 @@ interface ScriptTabBarProps {
 export function ScriptTabBar({
   handles,
   activeHandle,
+  handleLimit,
   scripts,
   activeScriptId,
   entryScriptId,
@@ -164,7 +169,9 @@ export function ScriptTabBar({
             setShowHandleMenu((v) => !v);
             setMenuState(null);
           }}
-          title={`当前隔离句柄：${activeHandle.name}（共 ${handles.length} 个句柄${
+          title={`当前隔离句柄：${activeHandle.name}（共 ${handles.length}${
+            handleLimit ? `/${handleLimit.maxHandles}` : ''
+          } 个句柄${
             activePoolSummary ? ` · ${activePoolSummary}` : ''
           }），点击切换或新建`}
           aria-label="切换或管理运行句柄"
@@ -182,15 +189,28 @@ export function ScriptTabBar({
             />
           )}
           {handles.length > 1 && (
-            <span className="count-badge">{handles.length}</span>
+            <span
+              className="count-badge"
+              style={
+                handleLimit?.exceeded
+                  ? { background: 'var(--warning-soft)', color: 'var(--warning)' }
+                  : undefined
+              }
+            >
+              {handleLimit
+                ? `${handles.length}/${handleLimit.maxHandles}`
+                : handles.length}
+            </span>
           )}
           <ChevronDown size={11} style={{ opacity: 0.65, flexShrink: 0 }} />
         </button>
 
         {showHandleMenu && (
-          <div className="dropdown-menu" style={{ left: 0, minWidth: 248 }}>
+          <div className="dropdown-menu" style={{ left: 0, minWidth: 260 }}>
             <div className="dropdown-section-label">
-              项目内隔离句柄 ({handles.length} 个独立 VM)
+              项目内隔离句柄 ({handles.length}
+              {handleLimit ? `/${handleLimit.maxHandles}` : ''} 个独立 VM
+              {handleLimit?.exceeded ? ' · 超板型上限' : ''})
             </div>
             {handles.map((h) => {
               const hPoolSummary = formatHandleChannelPoolsSummary(h, channelPools);
@@ -252,14 +272,30 @@ export function ScriptTabBar({
             <button
               type="button"
               className="dropdown-item"
-              disabled={disabled}
+              disabled={disabled || Boolean(handleLimit?.atLimit)}
+              title={
+                handleLimit?.atLimit
+                  ? `当前目标板型「${handleLimit.profileName}」最多支持 ${handleLimit.maxHandles} 个隔离句柄，可点击下方「配置句柄与能力...」切换板型或精简句柄`
+                  : undefined
+              }
               onClick={() => {
                 setShowHandleMenu(false);
                 onAddHandle();
               }}
             >
               <Plus size={13} />
-              <span>新建隔离句柄</span>
+              <span className="dropdown-item-label">新建隔离句柄</span>
+              {handleLimit?.atLimit && (
+                <span
+                  className="count-badge"
+                  style={{
+                    background: 'var(--warning-soft)',
+                    color: 'var(--warning)',
+                  }}
+                >
+                  上限 {handleLimit.currentCount}/{handleLimit.maxHandles}
+                </span>
+              )}
             </button>
             <button
               type="button"

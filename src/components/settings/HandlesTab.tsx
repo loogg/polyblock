@@ -1,8 +1,11 @@
-import { Copy, Plus, Timer, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Copy, Plus, Timer, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { extensionRegistry } from '../../core/extensions/registry';
 import type { ResolvedHandleChannelPoolSpec } from '../../core/extensions/types';
-import { getHandleChannelPoolConfig } from '../../core/projects/store';
+import {
+  getHandleChannelPoolConfig,
+  type ProjectHandleLimitStatus,
+} from '../../core/projects/store';
 import type { HandleConfigPatch } from '../../hooks/useProjectStore';
 import type {
   ChannelPoolConfig,
@@ -14,6 +17,7 @@ import { PolySelect } from '../PolySelect';
 interface HandlesTabProps {
   project: ProjectModel;
   selectedHandleId: string;
+  handleLimit: ProjectHandleLimitStatus;
   editingLocked?: boolean;
   onSelectHandleId: (handleId: string) => void;
   onAddHandle: (projectId: string) => void;
@@ -25,12 +29,14 @@ interface HandlesTabProps {
     handleId: string,
     patch: HandleConfigPatch,
   ) => void;
+  onSwitchToGeneralTab: () => void;
   onSwitchToCapabilitiesTab: () => void;
 }
 
 export function HandlesTab({
   project,
   selectedHandleId,
+  handleLimit,
   editingLocked = false,
   onSelectHandleId,
   onAddHandle,
@@ -38,6 +44,7 @@ export function HandlesTab({
   onDuplicateHandle,
   onDeleteHandle,
   onUpdateHandleConfig,
+  onSwitchToGeneralTab,
   onSwitchToCapabilitiesTab,
 }: HandlesTabProps) {
   const [handleNameDraft, setHandleNameDraft] = useState('');
@@ -150,18 +157,58 @@ export function HandlesTab({
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="btn-outline"
-          style={{ height: 28, padding: '0 9px', fontSize: 11.5 }}
-          disabled={editingLocked}
-          title={editingLocked ? '请先停止当前运行再新建句柄' : undefined}
-          onClick={() => onAddHandle(project.id)}
-        >
-          <Plus size={13} />
-          <span>新建隔离句柄</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <span
+            className="count-badge"
+            style={
+              handleLimit.exceeded
+                ? { background: 'var(--warning-soft)', color: 'var(--warning)' }
+                : undefined
+            }
+            title={`目标板型「${handleLimit.profileName}」隔离句柄配额`}
+          >
+            {handleLimit.currentCount}/{handleLimit.maxHandles}
+          </span>
+          <button
+            type="button"
+            className="btn-outline"
+            style={{ height: 28, padding: '0 9px', fontSize: 11.5 }}
+            disabled={editingLocked || handleLimit.atLimit}
+            title={
+              editingLocked
+                ? '请先停止当前运行再新建句柄'
+                : handleLimit.atLimit
+                  ? `已达当前目标板型「${handleLimit.profileName}」的句柄上限（${handleLimit.currentCount}/${handleLimit.maxHandles}）`
+                  : undefined
+            }
+            onClick={() => onAddHandle(project.id)}
+          >
+            <Plus size={13} />
+            <span>
+              {handleLimit.atLimit ? '已达板型上限' : '新建隔离句柄'}
+            </span>
+          </button>
+        </div>
       </div>
+
+      {handleLimit.atLimit && (
+        <div className="pack-studio-warn-banner">
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1 }}>
+            {handleLimit.exceeded
+              ? `当前工程已有 ${handleLimit.currentCount} 个隔离句柄，超出目标板型「${handleLimit.profileName}」上限（${handleLimit.maxHandles}）；现有句柄已完整保留，请先精简句柄或切换更高上限板型。`
+              : `已达到目标板型「${handleLimit.profileName}」的隔离句柄上限（${handleLimit.currentCount}/${handleLimit.maxHandles}）；如需继续新建或复制句柄，可切换更高上限板型或删除闲置句柄。`}
+          </span>
+          <button
+            type="button"
+            className="btn-outline"
+            style={{ fontSize: 11.5, padding: '3px 8px', flexShrink: 0 }}
+            onClick={onSwitchToGeneralTab}
+          >
+            切换板型
+          </button>
+        </div>
+      )}
 
       <div className="handle-detail-card">
         <div className="handle-detail-head">
@@ -230,8 +277,14 @@ export function HandlesTab({
               type="button"
               className="btn-ghost"
               style={{ padding: '4px 6px' }}
-              disabled={editingLocked}
-              title={editingLocked ? '请先停止当前运行再复制句柄' : '复制此句柄'}
+              disabled={editingLocked || handleLimit.atLimit}
+              title={
+                editingLocked
+                  ? '请先停止当前运行再复制句柄'
+                  : handleLimit.atLimit
+                    ? `已达板型「${handleLimit.profileName}」句柄上限（${handleLimit.currentCount}/${handleLimit.maxHandles}），无法继续复制`
+                    : '复制此句柄'
+              }
               onClick={() => onDuplicateHandle(project.id, selectedHandle.id)}
             >
               <Copy size={13} />

@@ -257,6 +257,33 @@ export function resolveProjectTargetProfile(
   return targetProfileRegistry.get(project.targetProfileId);
 }
 
+export interface ProjectHandleLimitStatus {
+  currentCount: number;
+  maxHandles: number;
+  profileName: string;
+  atLimit: boolean;
+  exceeded: boolean;
+}
+
+/**
+ * Evaluates a project's current isolated handle count against its resolved `TargetProfile.maxHandles`.
+ * Used consistently across handle creation, handle duplication, board switching, and UI quota hints.
+ */
+export function getProjectHandleLimitStatus(
+  project: Pick<ProjectModel, 'handles' | 'targetProfileId' | 'localTargetProfile'>,
+): ProjectHandleLimitStatus {
+  const profile = resolveProjectTargetProfile(project);
+  const maxHandles = Math.max(1, Math.trunc(profile.maxHandles || 1));
+  const currentCount = project.handles.length;
+  return {
+    currentCount,
+    maxHandles,
+    profileName: profile.name,
+    atLimit: currentCount >= maxHandles,
+    exceeded: currentCount > maxHandles,
+  };
+}
+
 export function applyTargetProfileToProject(
   project: ProjectModel,
   profile: TargetProfile,

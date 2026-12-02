@@ -2,7 +2,10 @@ import { Cpu, Puzzle, Settings2, Sliders, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { UploadedScriptLibFile } from '../core/extensions/scriptLibScanner';
 import type { PolyExtensionPack } from '../core/extensions/types';
-import { countProjectScripts } from '../core/projects/store';
+import {
+  countProjectScripts,
+  getProjectHandleLimitStatus,
+} from '../core/projects/store';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import type { HandleConfigPatch } from '../hooks/useProjectStore';
 import type {
@@ -105,6 +108,7 @@ export function ProjectSettingsModal({
   const modalRef = useRef<HTMLDivElement | null>(null);
 
   const isOverlaySuppressed = Boolean(viewingPack) || suppressed;
+  const handleLimit = getProjectHandleLimitStatus(project);
   useModalFocusTrap(modalRef, !isOverlaySuppressed);
 
   useEffect(() => {
@@ -130,8 +134,15 @@ export function ProjectSettingsModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Settings2 size={16} style={{ color: 'var(--accent)' }} />
             <span className="modal-title">项目配置 · {project.name}</span>
-            <span className="count-badge">
-              {project.handles.length} 句柄 · {countProjectScripts(project)} 脚本
+            <span
+              className="count-badge"
+              style={
+                handleLimit.exceeded
+                  ? { background: 'var(--warning-soft)', color: 'var(--warning)' }
+                  : undefined
+              }
+            >
+              {handleLimit.currentCount}/{handleLimit.maxHandles} 句柄 · {countProjectScripts(project)} 脚本
             </span>
           </div>
           <button
@@ -169,7 +180,9 @@ export function ProjectSettingsModal({
               onClick={() => setTab('handles')}
             >
               <Cpu size={14} />
-              <span>运行句柄 ({project.handles.length})</span>
+              <span>
+                运行句柄 ({handleLimit.currentCount}/{handleLimit.maxHandles})
+              </span>
             </button>
           </nav>
 
@@ -215,6 +228,7 @@ export function ProjectSettingsModal({
               <HandlesTab
                 project={project}
                 selectedHandleId={selectedHandleId}
+                handleLimit={handleLimit}
                 editingLocked={editingLocked}
                 onSelectHandleId={setSelectedHandleId}
                 onAddHandle={onAddHandle}
@@ -222,6 +236,7 @@ export function ProjectSettingsModal({
                 onDuplicateHandle={onDuplicateHandle}
                 onDeleteHandle={onDeleteHandle}
                 onUpdateHandleConfig={onUpdateHandleConfig}
+                onSwitchToGeneralTab={() => setTab('general')}
                 onSwitchToCapabilitiesTab={() => setTab('capabilities')}
               />
             )}

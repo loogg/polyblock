@@ -1,4 +1,4 @@
-import { Download, Upload } from 'lucide-react';
+import { AlertTriangle, Download, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { backendRegistry } from '../../core/backends/registry';
 import { SAMPLE_CUSTOM_BOARD_TEMPLATE } from '../../core/capabilities/registry';
@@ -55,7 +55,7 @@ export function GeneralProfileTab({
           {
             value: activeProfile.id,
             label: `${activeProfile.name}（项目锁定）`,
-            badge: `${activeProfile.capabilities.length} 能力`,
+            badge: `${activeProfile.capabilities.length} 能力 · ≤${activeProfile.maxHandles} 句柄`,
           },
         ]
       : []),
@@ -65,7 +65,7 @@ export function GeneralProfileTab({
         hasLockedBoard && prof.id === project.targetProfileId
           ? `${activeProfile.name}（项目锁定）`
           : prof.name,
-      badge: `${prof.capabilities.length} 能力`,
+      badge: `${prof.capabilities.length} 能力 · ≤${prof.maxHandles} 句柄`,
     })),
   ];
   useLanguagePluginsRevision();
@@ -206,7 +206,7 @@ export function GeneralProfileTab({
           }}
         />
         <p className="settings-hint">
-          {activeProfile.description}
+          {activeProfile.description}（隔离句柄上限：{activeProfile.maxHandles}，当前已用 {project.handles.length}/{activeProfile.maxHandles}）
           {hasLockedBoard ? (
             <>
               {' '}
@@ -238,6 +238,14 @@ export function GeneralProfileTab({
             ' 切换板型会自动装配预设能力清单，你仍可在「能力与外设」中自由微调单一项开关。'
           )}
         </p>
+        {project.handles.length > activeProfile.maxHandles && (
+          <div className="pack-studio-warn-banner" style={{ marginTop: 6 }}>
+            <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+            <span>
+              当前工程包含 {project.handles.length} 个隔离句柄，超出所选板型上限（{activeProfile.maxHandles}）；已有句柄不会丢失，但无法继续新建/复制句柄，建议精简句柄或改选更高上限板型。
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="settings-field-group">

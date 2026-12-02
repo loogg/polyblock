@@ -11,13 +11,17 @@ import {
 import { useState } from 'react';
 import { getHandleSharedSummary } from '../core/backends/sharedModule';
 import type { ResolvedHandleChannelPoolSpec } from '../core/extensions/types';
-import { formatHandleChannelPoolsSummary } from '../core/projects/store';
+import {
+  formatHandleChannelPoolsSummary,
+  type ProjectHandleLimitStatus,
+} from '../core/projects/store';
 import type { ProjectModel, ScriptLanguageId } from '../types/project';
 
 interface ProjectExplorerProps {
   project: ProjectModel;
   activeHandleId: string;
   activeScriptId: string;
+  handleLimit?: ProjectHandleLimitStatus;
   language: ScriptLanguageId;
   extension: string;
   viewingSharedModule?: boolean;
@@ -36,6 +40,7 @@ export function ProjectExplorer({
   project,
   activeHandleId,
   activeScriptId,
+  handleLimit,
   language,
   extension,
   viewingSharedModule = false,
@@ -54,16 +59,35 @@ export function ProjectExplorer({
   return (
     <aside className="explorer-pane" aria-label="工程结构树（项目 / 句柄 / 脚本）">
       <div className="explorer-header">
-        <span className="explorer-title" title={project.name}>
-          工程结构树
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span className="explorer-title" title={project.name}>
+            工程结构树
+          </span>
+          {handleLimit && (
+            <span
+              className="count-badge"
+              style={
+                handleLimit.exceeded
+                  ? { background: 'var(--warning-soft)', color: 'var(--warning)' }
+                  : undefined
+              }
+              title={`当前目标板型「${handleLimit.profileName}」句柄配额：${handleLimit.currentCount}/${handleLimit.maxHandles}`}
+            >
+              {handleLimit.currentCount}/{handleLimit.maxHandles}
+            </span>
+          )}
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <button
             type="button"
             className="script-tab-icon-btn"
-            disabled={disabled}
+            disabled={disabled || Boolean(handleLimit?.atLimit)}
             onClick={onAddHandle}
-            title="新建隔离句柄"
+            title={
+              handleLimit?.atLimit
+                ? `已达板型「${handleLimit.profileName}」句柄上限（${handleLimit.currentCount}/${handleLimit.maxHandles}）`
+                : '新建隔离句柄'
+            }
             aria-label="新建隔离句柄"
           >
             <Plus size={13} />
@@ -235,12 +259,21 @@ export function ProjectExplorer({
         <button
           type="button"
           className="btn-outline"
-          disabled={disabled}
+          disabled={disabled || Boolean(handleLimit?.atLimit)}
+          title={
+            handleLimit?.atLimit
+              ? `当前目标板型「${handleLimit.profileName}」最多支持 ${handleLimit.maxHandles} 个隔离句柄，请在项目配置中切换板型或精简现有句柄`
+              : undefined
+          }
           style={{ width: '100%', justifyContent: 'center', fontSize: 11.5, padding: '5px 8px' }}
           onClick={onAddHandle}
         >
           <Plus size={12} />
-          <span>新建隔离句柄</span>
+          <span>
+            {handleLimit?.atLimit
+              ? `已达上限 (${handleLimit.currentCount}/${handleLimit.maxHandles})`
+              : '新建隔离句柄'}
+          </span>
         </button>
       </div>
     </aside>
