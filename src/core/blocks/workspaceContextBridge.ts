@@ -462,16 +462,35 @@ export function getSiblingScriptDropdownOptions(
   return options;
 }
 
-let channelAliasPromptHandler: ((req: ChannelAliasPromptRequest) => void) | null = null;
+const workspaceChannelAliasHandlers = new WeakMap<
+  Blockly.Workspace,
+  (req: ChannelAliasPromptRequest) => void
+>();
 
-export function registerChannelAliasPromptHandler(
+/**
+ * Binds an inline channel-alias editor callback strictly to a specific `Blockly.Workspace`
+ * instance via `WeakMap` (zero module-level global callback).
+ */
+export function bindWorkspaceChannelAliasPromptHandler(
+  workspace: Blockly.Workspace,
   handler: ((req: ChannelAliasPromptRequest) => void) | null,
 ): void {
-  channelAliasPromptHandler = handler;
+  const root = resolveRootWorkspace(workspace);
+  if (!root) return;
+  if (handler) {
+    workspaceChannelAliasHandlers.set(root, handler);
+  } else {
+    workspaceChannelAliasHandlers.delete(root);
+  }
 }
 
-export function triggerChannelAliasPrompt(req: ChannelAliasPromptRequest): void {
-  channelAliasPromptHandler?.(req);
+export function triggerChannelAliasPrompt(
+  req: ChannelAliasPromptRequest,
+  workspace?: Blockly.Workspace | null,
+): void {
+  const root = resolveRootWorkspace(workspace);
+  if (!root) return;
+  workspaceChannelAliasHandlers.get(root)?.(req);
 }
 
 export function setActiveChannelPoolConfigs(

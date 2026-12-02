@@ -7,7 +7,7 @@ import {
 } from '../backends/registry';
 import type { ScriptBackendAdapter } from '../backends/types';
 import type { BlockCategorySpec, ToolboxBlockSpec } from '../blocks/catalog';
-import { createChannelIdField } from '../blocks/channelField';
+import { registerChannelIdField } from '../blocks/channelField';
 import {
   DEFAULT_CHANNEL_COUNT,
   getActiveHandleScriptId,
@@ -550,138 +550,58 @@ function registerSingleBlockInBlockly(
     delete Blockly.Blocks[b.type];
   }
 
-  if (!hasChannelField) {
-    const jsonDef: Record<string, unknown> = {
-      type: b.type,
-      message0: b.message0,
-      args0: b.args0 ?? [],
-      inputsInline: b.inputsInline ?? true,
-      tooltip: fullTooltip,
-    };
-
-    if (b.blockStyle) {
-      jsonDef.style = b.blockStyle;
-    } else {
-      jsonDef.colour = blockColor;
-    }
-
-    if (b.kind === 'hat') {
-      jsonDef.message1 = '%1';
-      jsonDef.args1 = [{ type: 'input_statement', name: 'BODY' }];
-    } else if (b.kind === 'statement') {
-      jsonDef.previousStatement = null;
-      jsonDef.nextStatement = null;
-    } else {
-      jsonDef.output = b.outputType ?? null;
-    }
-
-    Blockly.defineBlocksWithJsonArray([jsonDef]);
-    registeredBlockVisualFingerprints.set(b.type, fingerprint);
-    return;
+  if (hasChannelField) {
+    registerChannelIdField();
   }
 
-  // Imperative Blockly builder for blocks using dynamic per-handle `field_channel_id` dropdowns
-  Blockly.Blocks[b.type] = {
-    init(this: Blockly.Block) {
-      const args = b.args0 ?? [];
-      const tokens = b.message0.split(/(%\d+)/g).filter((t) => t.length > 0);
-      let curDummy: Blockly.Input | null = null;
+  // Enrich declarative `field_channel_id` args with their section channelPool metadata so
+  // ALL extension blocks (including channel-pool blocks & any standard/custom Blockly field)
+  // register uniformly through official `Blockly.defineBlocksWithJsonArray` + `Blockly.fieldRegistry`.
+  const resolvedArgs0 = (b.args0 ?? []).map((arg) => {
+    if (arg.type !== 'field_channel_id') return arg;
+    return {
+      ...arg,
+      configKey:
+        typeof arg.configKey === 'string'
+          ? arg.configKey
+          : (pool?.configKey ?? 'default'),
+      prefix:
+        typeof arg.prefix === 'string' ? arg.prefix : (pool?.prefix ?? 'CH'),
+      label: typeof arg.label === 'string' ? arg.label : (pool?.label ?? '通道'),
+      defaultCount:
+        typeof arg.defaultCount === 'number'
+          ? arg.defaultCount
+          : (pool?.defaultCount ?? DEFAULT_CHANNEL_COUNT),
+      maxCount:
+        typeof arg.maxCount === 'number' ? arg.maxCount : (pool?.max ?? 64),
+    };
+  });
 
-      const ensureDummy = () => {
-        if (!curDummy) {
-          curDummy = this.appendDummyInput();
-        }
-        return curDummy;
-      };
-
-      for (const tok of tokens) {
-        const m = /^%(\d+)$/.exec(tok);
-        if (!m) {
-          const text = tok.trim();
-          if (text) {
-            ensureDummy().appendField(text);
-          }
-          continue;
-        }
-        const argIdx = Number(m[1]) - 1;
-        const arg = args[argIdx];
-        if (!arg) continue;
-        const argType = String(arg.type ?? '');
-        const argName = String(arg.name ?? `ARG${argIdx}`);
-
-        if (argType === 'field_channel_id') {
-          ensureDummy().appendField(
-            createChannelIdField({
-              configKey: pool?.configKey ?? 'default',
-              prefix: pool?.prefix ?? 'CH',
-              label: pool?.label ?? '通道',
-              defaultCount: pool?.defaultCount ?? DEFAULT_CHANNEL_COUNT,
-              maxCount: pool?.max ?? 64,
-            }),
-            argName,
-          );
-        } else if (argType === 'input_value') {
-          curDummy = null;
-          const inp = this.appendValueInput(argName);
-          if (typeof arg.check === 'string' || Array.isArray(arg.check)) {
-            inp.setCheck(arg.check as string | string[]);
-          }
-        } else if (argType === 'field_dropdown' && Array.isArray(arg.options)) {
-          ensureDummy().appendField(
-            new Blockly.FieldDropdown(arg.options as Array<[string, string]>),
-            argName,
-          );
-        } else if (argType === 'field_number') {
-          ensureDummy().appendField(
-            new Blockly.FieldNumber(
-              Number(arg.value ?? 0),
-              typeof arg.min === 'number' ? arg.min : undefined,
-              typeof arg.max === 'number' ? arg.max : undefined,
-              typeof arg.precision === 'number' ? arg.precision : undefined,
-            ),
-            argName,
-          );
-        } else if (argType === 'field_input') {
-          ensureDummy().appendField(
-            new Blockly.FieldTextInput(String(arg.text ?? '')),
-            argName,
-          );
-        } else if (argType === 'field_checkbox') {
-          ensureDummy().appendField(
-            new Blockly.FieldCheckbox(Boolean(arg.checked)),
-            argName,
-          );
-        } else if (argType === 'field_variable') {
-          ensureDummy().appendField(
-            new Blockly.FieldVariable(String(arg.variable ?? 'item')),
-            argName,
-          );
-        } else if (argType === 'field_label') {
-          ensureDummy().appendField(
-            new Blockly.FieldLabel(String(arg.text ?? '')),
-            argName,
-          );
-        }
-      }
-
-      if (b.kind === 'hat') {
-        this.appendStatementInput('BODY');
-      } else if (b.kind === 'statement') {
-        this.setPreviousStatement(true, null);
-        this.setNextStatement(true, null);
-      } else {
-        this.setOutput(true, b.outputType ?? null);
-      }
-
-      this.setInputsInline(b.inputsInline ?? true);
-      if (b.blockStyle) {
-        this.setStyle(b.blockStyle);
-      } else {
-        this.setColour(blockColor);
-      }
-      this.setTooltip(fullTooltip);
-    },
+  const jsonDef: Record<string, unknown> = {
+    type: b.type,
+    message0: b.message0,
+    args0: resolvedArgs0,
+    inputsInline: b.inputsInline ?? true,
+    tooltip: fullTooltip,
   };
+
+  if (b.blockStyle) {
+    jsonDef.style = b.blockStyle;
+  } else {
+    jsonDef.colour = blockColor;
+  }
+
+  if (b.kind === 'hat') {
+    jsonDef.message1 = '%1';
+    jsonDef.args1 = [{ type: 'input_statement', name: 'BODY' }];
+  } else if (b.kind === 'statement') {
+    jsonDef.previousStatement = null;
+    jsonDef.nextStatement = null;
+  } else {
+    jsonDef.output = b.outputType ?? null;
+  }
+
+  Blockly.defineBlocksWithJsonArray([jsonDef]);
   registeredBlockVisualFingerprints.set(b.type, fingerprint);
 }
 

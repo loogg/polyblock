@@ -28,6 +28,13 @@ const BLOCK_STYLES: Record<string, Partial<Blockly.Theme.BlockStyle>> = {
     colourSecondary: '#b45309',
     colourTertiary: '#9a4408',
   },
+  // Native Blockly loop blocks (`controls_whileUntil`, `controls_flow_statements`) bind to `loop_blocks`
+  // via Zelos theme — aligning it here eliminates monkey-patching their `init` methods.
+  loop_blocks: {
+    colourPrimary: '#d97706',
+    colourSecondary: '#b45309',
+    colourTertiary: '#9a4408',
+  },
   print_blocks: {
     colourPrimary: '#0d9488',
     colourSecondary: '#0f766e',

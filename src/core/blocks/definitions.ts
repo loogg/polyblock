@@ -2,13 +2,31 @@ import * as Blockly from 'blockly';
 import '@blockly/block-plus-minus';
 import * as zhHans from 'blockly/msg/zh-hans';
 import { extensionRegistry } from '../extensions/registry';
+import { registerChannelIdField } from './channelField';
 import { getSiblingScriptDropdownOptions } from './workspaceContextBridge';
+
+export const SCRIPT_NAME_FIELD_TYPE = 'field_script_name';
+
+/** Single source of truth for loop block types recognized by `controls_flow_statements` (break/continue). */
+export const POLY_LOOP_BLOCK_TYPES = new Set<string>([
+  'poly_repeat_times',
+  'poly_for_range',
+  'controls_repeat',
+  'controls_repeat_ext',
+  'controls_forEach',
+  'controls_for',
+  'controls_whileUntil',
+]);
 
 let blocksRegistered = false;
 
 /** Dynamic dropdown for sibling scripts inside the active handle (preserves serialized names cleanly). */
 export class ScriptNameFieldDropdown extends Blockly.FieldDropdown {
   private pendingValue: string | null = null;
+
+  static override fromJson(): ScriptNameFieldDropdown {
+    return new ScriptNameFieldDropdown();
+  }
 
   constructor() {
     super(function (this: Blockly.FieldDropdown) {
@@ -54,10 +72,6 @@ export class ScriptNameFieldDropdown extends Blockly.FieldDropdown {
   }
 }
 
-function createScriptNameField(): Blockly.FieldDropdown {
-  return new ScriptNameFieldDropdown();
-}
-
 /**
  * Registers ONLY Layer 0 pure-language core blocks (zero hardware / zero timer / zero button hardcoding),
  * then delegates all runtime capabilities & peripheral packs to the unified declarative ExtensionRegistry.
@@ -67,6 +81,16 @@ export function registerPolyBlocks(): void {
 
   // Apply Chinese simplified localization for built-in Blockly blocks
   Blockly.setLocale(zhHans as unknown as Record<string, string>);
+
+  // Register custom PolyBlock field types into official `Blockly.fieldRegistry`
+  registerChannelIdField();
+  if (Blockly.registry.hasItem(Blockly.registry.Type.FIELD, SCRIPT_NAME_FIELD_TYPE)) {
+    Blockly.fieldRegistry.unregister(SCRIPT_NAME_FIELD_TYPE);
+  }
+  Blockly.fieldRegistry.register(
+    SCRIPT_NAME_FIELD_TYPE,
+    ScriptNameFieldDropdown as unknown as Blockly.fieldRegistry.RegistrableField,
+  );
 
   const coreBlockDefs = [
     // --- Layer 0 通用程序入口 ---
@@ -313,25 +337,20 @@ export function registerPolyBlocks(): void {
       style: 'dict_blocks',
       tooltip: '从指定字典删除该键名（键不存在时静默跳过，自动生成目标语言原生删除语句）。',
     },
+    {
+      type: 'poly_require_script',
+      message0: '加载脚本 %1',
+      args0: [{ type: SCRIPT_NAME_FIELD_TYPE, name: 'SCRIPT' }],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'event_stmt_blocks',
+      tooltip:
+        '显式加载同句柄内的其他伴随脚本（按当前目标语言自动生成模块导入语句）。可放在「当程序启动」或条件分支内实现按需加载。',
+    },
   ];
 
   Blockly.defineBlocksWithJsonArray(coreBlockDefs);
-
-  // Imperative core block: load sibling script in the same handle
-  Blockly.Blocks['poly_require_script'] = {
-    init(this: Blockly.Block) {
-      this.appendDummyInput()
-        .appendField('加载脚本')
-        .appendField(createScriptNameField(), 'SCRIPT');
-      this.setPreviousStatement(true, null);
-      this.setNextStatement(true, null);
-      this.setInputsInline(true);
-      this.setStyle('event_stmt_blocks');
-      this.setTooltip(
-        '显式加载同句柄内的其他伴随脚本（按当前目标语言自动生成模块导入语句）。可放在「当程序启动」或条件分支内实现按需加载。',
-      );
-    },
-  };
 
   // Cross-file shared function call blocks (statement & return-value variants).
   // Unlike Blockly's built-in `procedures_call*`, these NEVER auto-spawn ghost `procedures_def*`
@@ -431,77 +450,66 @@ export function registerPolyBlocks(): void {
   registerSharedFnCallBlock('poly_call_shared_noreturn', false);
   registerSharedFnCallBlock('poly_call_shared_return', true);
 
-  // Align selected built-in block styles with our MicroBlocks palette
-  const styleOverrides: Record<string, string> = {
-    controls_if: 'control_blocks',
-    controls_whileUntil: 'control_blocks',
-    controls_flow_statements: 'control_blocks',
-    variables_get: 'variable_blocks',
-    variables_set: 'variable_blocks',
-    math_change: 'variable_blocks',
-    math_number: 'math_blocks',
-    math_arithmetic: 'math_blocks',
-    math_modulo: 'math_blocks',
-    math_random_int: 'math_blocks',
-    math_round: 'math_blocks',
-    math_single: 'math_blocks',
-    logic_compare: 'logic_blocks',
-    logic_operation: 'logic_blocks',
-    logic_negate: 'logic_blocks',
-    logic_boolean: 'logic_blocks',
-    logic_null: 'logic_blocks',
-    text: 'text_blocks',
-    text_join: 'text_blocks',
-    text_length: 'text_blocks',
-    lists_create_with: 'list_blocks',
-    lists_length: 'list_blocks',
-    procedures_defnoreturn: 'procedure_blocks',
-    procedures_defreturn: 'procedure_blocks',
-    procedures_callnoreturn: 'procedure_blocks',
-    procedures_callreturn: 'procedure_blocks',
-  };
-
-  for (const [blockType, styleName] of Object.entries(styleOverrides)) {
-    const def = Blockly.Blocks[blockType];
-    if (def && typeof def.init === 'function') {
-      const origInit = def.init;
-      def.init = function patchedInit(this: Blockly.Block) {
-        origInit.call(this);
-        this.setStyle(styleName);
-      };
-    }
+  // Built-in Blockly blocks inherit our palette directly via `themes.ts` (`loop_blocks`, `math_blocks`,
+  // `logic_blocks`, `text_blocks`, `list_blocks`, `variable_blocks`, `procedure_blocks`).
+  // Only `controls_if` defaults to `logic_blocks` in Zelos while living under our `控制` category.
+  const controlsIfDef = Blockly.Blocks['controls_if'];
+  if (controlsIfDef && typeof controlsIfDef.init === 'function') {
+    const origIfInit = controlsIfDef.init;
+    controlsIfDef.init = function patchedControlsIfInit(this: Blockly.Block) {
+      origIfInit.call(this);
+      this.setStyle('control_blocks');
+    };
   }
 
-  // Extend native Blockly `controls_flow_statements` (break/continue) so its
-  // `getSurroundLoop()` validator recognizes our custom `poly_repeat_times` and `poly_for_range` loops.
-  const POLY_LOOP_TYPES = new Set([
-    'poly_repeat_times',
-    'poly_for_range',
-    'controls_repeat',
-    'controls_repeat_ext',
-    'controls_forEach',
-    'controls_for',
-    'controls_whileUntil',
-  ]);
-  const flowDef = Blockly.Blocks['controls_flow_statements'];
-  if (flowDef && typeof flowDef.init === 'function') {
-    const origFlowInit = flowDef.init;
-    flowDef.init = function patchedFlowInit(
+  // Override official `controls_flow_in_loop_check` extension via `Blockly.Extensions` so
+  // `controls_flow_statements` (break/continue) recognizes our custom `poly_repeat_times` / `poly_for_range`
+  // loops and emits statement prefixes cleanly for SourceMap & breakpoints.
+  const FLOW_LOOP_EXTENSION_ID = 'controls_flow_in_loop_check';
+  if (Blockly.Extensions.isRegistered(FLOW_LOOP_EXTENSION_ID)) {
+    Blockly.Extensions.unregister(FLOW_LOOP_EXTENSION_ID);
+  }
+  Blockly.Extensions.register(
+    FLOW_LOOP_EXTENSION_ID,
+    function (
       this: Blockly.Block & { getSurroundLoop?: () => Blockly.Block | null },
     ) {
-      origFlowInit.call(this);
-      // Allow STATEMENT_PREFIX / STATEMENT_SUFFIX so break/continue participates cleanly in SourceMap & breakpoints
       this.suppressPrefixSuffix = false;
       this.getSurroundLoop = function (this: Blockly.Block) {
         let cur: Blockly.Block | null = this;
         do {
-          if (POLY_LOOP_TYPES.has(cur.type)) return cur;
+          if (POLY_LOOP_BLOCK_TYPES.has(cur.type)) return cur;
           cur = cur.getSurroundParent();
         } while (cur);
         return null;
       };
-    };
-  }
+      this.setOnChange((e: Blockly.Events.Abstract) => {
+        const ws = this.workspace;
+        if (
+          !ws ||
+          (ws as { isDragging?: () => boolean }).isDragging?.() ||
+          (e.type !== Blockly.Events.BLOCK_MOVE &&
+            e.type !== Blockly.Events.BLOCK_CREATE &&
+            e.type !== Blockly.Events.FINISHED_LOADING)
+        ) {
+          return;
+        }
+        const inLoop = Boolean(this.getSurroundLoop?.());
+        this.setWarningText(
+          inLoop ? null : Blockly.Msg['CONTROLS_FLOW_STATEMENTS_WARNING'],
+        );
+        if (!this.isInFlyout) {
+          const prevRecordUndo = Blockly.Events.getRecordUndo();
+          Blockly.Events.setRecordUndo(false);
+          try {
+            this.setDisabledReason(!inLoop, 'CONTROL_FLOW_NOT_IN_LOOP');
+          } finally {
+            Blockly.Events.setRecordUndo(prevRecordUndo);
+          }
+        }
+      });
+    },
+  );
 
   // Initialize declarative extension packs from the equal-rights global catalog
   extensionRegistry.ensureInitialized();

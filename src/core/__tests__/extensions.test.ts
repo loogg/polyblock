@@ -7,8 +7,14 @@ import {
   CORE_TOOLBOX_ORDERS,
   getOrderedToolboxCategories,
 } from '../blocks/catalog';
-import { registerPolyBlocks } from '../blocks/definitions';
+import { ChannelIdFieldDropdown } from '../blocks/channelField';
 import {
+  POLY_LOOP_BLOCK_TYPES,
+  registerPolyBlocks,
+  ScriptNameFieldDropdown,
+} from '../blocks/definitions';
+import {
+  bindWorkspaceChannelAliasPromptHandler,
   buildChannelDropdownOptions,
   setActiveChannelPoolConfig,
   setActiveChannelPoolConfigs,
@@ -16,6 +22,7 @@ import {
   setActiveHandleSharedFunctions,
   setActiveHandleSharedVariables,
   setActiveProjectCapabilities,
+  triggerChannelAliasPrompt,
 } from '../blocks/workspaceContextBridge';
 import {
   applyAssetManifest,
@@ -2476,8 +2483,9 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
       ).not.toMatch(/^(lua|python|js)(\.worker|Sandbox)/i);
     }
 
-    // 13. Zero render-time or UI/hook writes to legacy global ambient workspaceContextBridge setters:
-    //     all live canvas contexts must bind per-workspace via WeakMap (`bindWorkspaceContext` / `patchWorkspaceContext`).
+    // 13. Zero render-time or UI/hook writes to legacy global ambient workspaceContextBridge setters,
+    //     module-level ContextMenu singletons, or instance-level MetricsManager monkey-patches:
+    //     all live canvas contexts, UI callbacks & plugins must bind per-workspace via WeakMap / official plugins.
     const uiAndHookFiles = [
       ...collectSourceFiles(path.join(repoRoot, 'src/components')),
       ...collectSourceFiles(path.join(repoRoot, 'src/hooks')),
@@ -2488,8 +2496,12 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
         src,
         `${filePath}: UI/hooks must bind per-workspace WeakMap context instead of writing global ambient bridge setters`,
       ).not.toMatch(
-        /\b(?:setActiveChannelPoolConfigs?|setActiveProjectCapabilities|setActiveHandleSharedVariables|setActiveHandleSharedFunctions|setActiveHandleScripts|setActiveScriptVarInitials|setActiveModuleConflicts|withCompileContext)\b/,
+        /\b(?:setActiveChannelPoolConfigs?|setActiveProjectCapabilities|setActiveHandleSharedVariables|setActiveHandleSharedFunctions|setActiveHandleScripts|setActiveScriptVarInitials|setActiveModuleConflicts|withCompileContext|registerChannelAliasPromptHandler|currentToggleBpHandler|currentEditAliasHandler|currentToggleSharedFnHandler|currentReadOnlyLocked)\b/,
       );
+      expect(
+        src,
+        `${filePath}: inject official plugins.metricsManager instead of monkey-patching metricsMgr.getFlyoutMetrics`,
+      ).not.toMatch(/metricsMgr\.getFlyoutMetrics\s*=/);
     }
   });
 
@@ -3025,6 +3037,109 @@ exports.verify = function(data, expected) { return data.length === expected; };
       extensionRegistry.removePack('smart-panel');
       setActiveProjectCapabilities([]);
       setActiveChannelPoolConfigs({});
+    }
+  });
+
+  it('registers field_channel_id & field_script_name via official Blockly.fieldRegistry, isolates alias handlers via WeakMap, and uses official controls_flow_in_loop_check extension', () => {
+    registerPolyBlocks();
+
+    // 1. Declarative extension pack combining `field_channel_id` with standard Blockly fields
+    //    (e.g. `field_checkbox`, `field_number`) registers cleanly through `defineBlocksWithJsonArray`
+    const comboPack = {
+      format: 'polyblock-extension',
+      version: 1,
+      id: 'field-reg-test',
+      name: 'FieldRegistry 测试包',
+      iconLabel: 'FR',
+      color: '#0ea5e9',
+      sections: [
+        {
+          id: 'io',
+          label: 'IO 通道',
+          handleConfigs: [
+            {
+              kind: 'channel-pool',
+              configKey: 'field-reg-test.io',
+              label: 'IO',
+              prefix: 'IO',
+              defaultCount: 4,
+              min: 1,
+              max: 16,
+            },
+          ],
+          blocks: [
+            {
+              type: 'ext_fr_combo',
+              kind: 'statement',
+              message0: '设置通道 %1 反相 %2 延时 %3 ms',
+              args0: [
+                { type: 'field_channel_id', name: 'CH' },
+                { type: 'field_checkbox', name: 'INV', checked: true },
+                { type: 'field_number', name: 'DLY', value: 25, min: 0, max: 1000 },
+              ],
+              code: {
+                lua: { template: 'io_set({{CH}}, {{INV}}, {{DLY}})' },
+                python: { template: 'io_set({{CH}}, {{INV}}, {{DLY}})' },
+                js: { template: 'io_set({{CH}}, {{INV}}, {{DLY}});' },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    extensionRegistry.importPack(comboPack);
+    const wsA = new Blockly.Workspace();
+    const wsB = new Blockly.Workspace();
+    try {
+      const blk = wsA.newBlock('ext_fr_combo');
+      const chField = blk.getField('CH');
+      expect(chField).toBeInstanceOf(ChannelIdFieldDropdown);
+      const typedCh = chField as ChannelIdFieldDropdown;
+      expect(typedCh.configKey).toBe('field-reg-test.io');
+      expect(typedCh.prefix).toBe('IO');
+      expect(typedCh.poolLabel).toBe('IO');
+      expect(typedCh.defaultCount).toBe(4);
+      expect(typedCh.maxCount).toBe(16);
+      expect(blk.getFieldValue('INV')).toBe('TRUE');
+      expect(Number(blk.getFieldValue('DLY'))).toBe(25);
+
+      const reqBlk = wsA.newBlock('poly_require_script');
+      expect(reqBlk.getField('SCRIPT')).toBeInstanceOf(ScriptNameFieldDropdown);
+
+      // 2. Per-workspace channel alias prompt handler isolation (including Flyout targetWorkspace)
+      const callsA: string[] = [];
+      const callsB: string[] = [];
+      bindWorkspaceChannelAliasPromptHandler(wsA, (req) => callsA.push(`${req.prefix}${req.channelId}`));
+      bindWorkspaceChannelAliasPromptHandler(wsB, (req) => callsB.push(`${req.prefix}${req.channelId}`));
+      const fakeFlyoutA = { targetWorkspace: wsA } as unknown as Blockly.Workspace;
+
+      triggerChannelAliasPrompt({ configKey: 'field-reg-test.io', channelId: 1, prefix: 'IO', label: 'IO' }, fakeFlyoutA);
+      triggerChannelAliasPrompt({ configKey: 'field-reg-test.io', channelId: 3, prefix: 'IO', label: 'IO' }, wsB);
+      expect(callsA).toEqual(['IO1']);
+      expect(callsB).toEqual(['IO3']);
+
+      // 3. Official `controls_flow_in_loop_check` extension recognizes custom PolyBlock loops
+      expect(POLY_LOOP_BLOCK_TYPES.has('poly_repeat_times')).toBe(true);
+      expect(POLY_LOOP_BLOCK_TYPES.has('poly_for_range')).toBe(true);
+      const loopBlk = wsB.newBlock('poly_repeat_times');
+      const flowBlk = wsB.newBlock('controls_flow_statements') as Blockly.Block & {
+        getSurroundLoop?: () => Blockly.Block | null;
+      };
+      expect(flowBlk.suppressPrefixSuffix).toBe(false);
+      expect(flowBlk.getSurroundLoop?.()).toBeNull();
+      loopBlk.getInput('DO')?.connection?.connect(flowBlk.previousConnection!);
+      expect(flowBlk.getSurroundLoop?.()).toBe(loopBlk);
+
+      // 4. Native theme styles (no redundant 23-block init monkey-patches)
+      expect(wsB.newBlock('controls_if').getStyleName()).toBe('control_blocks');
+      expect(wsB.newBlock('controls_whileUntil').getStyleName()).toBe('loop_blocks');
+      expect(wsB.newBlock('controls_flow_statements').getStyleName()).toBe('loop_blocks');
+      expect(wsB.newBlock('math_number').getStyleName()).toBe('math_blocks');
+    } finally {
+      wsA.dispose();
+      wsB.dispose();
+      extensionRegistry.removePack('field-reg-test');
     }
   });
 });

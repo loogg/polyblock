@@ -42,11 +42,12 @@ import {
   polyblockLightTheme,
 } from '../core/blocks/themes';
 import {
+  bindWorkspaceChannelAliasPromptHandler,
   bindWorkspaceContext,
   formatChannelLabel,
   getActiveChannelPoolConfig,
   getActiveHandleSharedFunctions,
-  registerChannelAliasPromptHandler,
+  resolveRootWorkspace,
   type ChannelAliasPromptRequest,
   type CompileContext,
 } from '../core/blocks/workspaceContextBridge';
@@ -202,13 +203,48 @@ interface BlocklyWorkbenchProps {
   onOpenExtensionsPage: () => void;
 }
 
-// Singleton hook bridge so Blockly's global ContextMenuRegistry invokes current React callbacks
+interface WorkbenchUiBindings {
+  onToggleBreakpoint: (blockId: string) => void;
+  onEditChannelAlias: (req: ChannelAliasPromptRequest) => void;
+  onToggleSharedFunction: ((fnName: string) => void) | null;
+  breakpointsSet: Set<string>;
+  readOnlyLocked: boolean;
+  flyoutCollapsed: boolean;
+}
+
+/**
+ * Per-workspace UI hook bindings stored in a `WeakMap` so Blockly's global
+ * `ContextMenuRegistry` and official `PolyMetricsManager` plugin remain 100% isolated
+ * across canvases with zero module-level global callbacks or React render-time writes.
+ */
+const workspaceUiBindings = new WeakMap<
+  Blockly.Workspace,
+  WorkbenchUiBindings
+>();
+
+function getWorkspaceUiBindings(
+  workspace?: Blockly.Workspace | null,
+): WorkbenchUiBindings | undefined {
+  const root = resolveRootWorkspace(workspace);
+  return root ? workspaceUiBindings.get(root) : undefined;
+}
+
+/**
+ * Official Blockly v12 `MetricsManager` plugin subclass injected via `plugins.metricsManager`.
+ * Reports flyout width=0 whenever the workspace's flyout is collapsed (manual or read-only debug)
+ * so scroll(0, 0), scrollCenter(), and centerOnBlock() use the full dot-grid canvas cleanly.
+ */
+class PolyMetricsManager extends Blockly.MetricsManager {
+  override getFlyoutMetrics(
+    opt_own?: boolean,
+  ): Blockly.MetricsManager.ToolboxMetrics {
+    const m = super.getFlyoutMetrics(opt_own);
+    const bindings = getWorkspaceUiBindings(this.workspace_);
+    return bindings?.flyoutCollapsed ? { ...m, width: 0 } : m;
+  }
+}
+
 let breakpointMenuRegistered = false;
-let currentToggleBpHandler: ((blockId: string) => void) | null = null;
-let currentEditAliasHandler: ((req: ChannelAliasPromptRequest) => void) | null = null;
-let currentToggleSharedFnHandler: ((fnName: string) => void) | null = null;
-let currentBreakpointsSet = new Set<string>();
-let currentReadOnlyLocked = false;
 
 function applyWorkspaceReadOnlyLock(
   ws: Blockly.WorkspaceSvg,
@@ -274,7 +310,8 @@ function registerBreakpointContextMenu(): void {
     weight: -5,
     displayText: (scope) => {
       const id = scope.block?.id;
-      return id && currentBreakpointsSet.has(id)
+      const bindings = getWorkspaceUiBindings(scope.block?.workspace);
+      return id && bindings?.breakpointsSet.has(id)
         ? '取消此积木断点'
         : '在此积木设置断点';
     },
@@ -287,7 +324,9 @@ function registerBreakpointContextMenu(): void {
     },
     callback: (scope) => {
       if (scope.block?.id) {
-        currentToggleBpHandler?.(scope.block.id);
+        getWorkspaceUiBindings(scope.block.workspace)?.onToggleBreakpoint(
+          scope.block.id,
+        );
       }
     },
   };
@@ -312,8 +351,9 @@ function registerBreakpointContextMenu(): void {
     },
     preconditionFn: (scope) => {
       const blk = scope.block;
+      const bindings = getWorkspaceUiBindings(blk?.workspace);
       if (
-        currentReadOnlyLocked ||
+        bindings?.readOnlyLocked ||
         !blk ||
         blk.isInFlyout ||
         !findChannelFieldOnBlock(blk)
@@ -327,7 +367,7 @@ function registerBreakpointContextMenu(): void {
       if (!field) return;
       const cid = Math.trunc(Number(field.getValue() ?? 0));
       if (Number.isInteger(cid) && cid >= 0) {
-        currentEditAliasHandler?.({
+        getWorkspaceUiBindings(scope.block?.workspace)?.onEditChannelAlias({
           configKey: field.configKey,
           channelId: cid,
           prefix: field.prefix,
@@ -344,8 +384,9 @@ function registerBreakpointContextMenu(): void {
     displayText: () => '仅抽出此积木 (Ctrl+拖)',
     preconditionFn: (scope) => {
       const blk = scope.block;
+      const bindings = getWorkspaceUiBindings(blk?.workspace);
       if (
-        currentReadOnlyLocked ||
+        bindings?.readOnlyLocked ||
         !blk ||
         blk.isInFlyout ||
         !blk.previousConnection ||
@@ -386,8 +427,9 @@ function registerBreakpointContextMenu(): void {
     },
     preconditionFn: (scope) => {
       const blk = scope.block;
+      const bindings = getWorkspaceUiBindings(blk?.workspace);
       if (
-        currentReadOnlyLocked ||
+        bindings?.readOnlyLocked ||
         !blk ||
         blk.isInFlyout ||
         (blk.type !== 'procedures_defnoreturn' && blk.type !== 'procedures_defreturn')
@@ -399,7 +441,9 @@ function registerBreakpointContextMenu(): void {
     callback: (scope) => {
       const fnName = String(scope.block?.getFieldValue('NAME') || '').trim();
       if (fnName) {
-        currentToggleSharedFnHandler?.(fnName);
+        getWorkspaceUiBindings(scope.block?.workspace)?.onToggleSharedFunction?.(
+          fnName,
+        );
       }
     },
   };
@@ -513,12 +557,6 @@ export const BlocklyWorkbench = forwardRef<
   compileContextRef.current = compileContext;
   enabledCapsRef.current = enabledCapabilities;
   extraCatsRef.current = extraCategories;
-  currentToggleBpHandler = onToggleBreakpoint;
-  currentEditAliasHandler = onEditChannelAlias;
-  currentToggleSharedFnHandler = onToggleSharedFunction ?? null;
-  registerChannelAliasPromptHandler(onEditChannelAlias);
-  currentBreakpointsSet = new Set(breakpoints);
-  currentReadOnlyLocked = readOnlyLocked;
   readOnlyLockedRef.current = readOnlyLocked;
   executingBlockIdRef.current = executingBlockId;
   isPausedRef.current = isPaused;
@@ -527,6 +565,23 @@ export const BlocklyWorkbench = forwardRef<
   // Auto-collapse unusable toolbox flyout while running/paused to maximize viewing canvas space
   const effectiveFlyoutCollapsed = flyoutCollapsed || readOnlyLocked;
   effectiveFlyoutCollapsedRef.current = effectiveFlyoutCollapsed;
+
+  const uiBindingsRef = useRef<WorkbenchUiBindings>({
+    onToggleBreakpoint,
+    onEditChannelAlias,
+    onToggleSharedFunction: onToggleSharedFunction ?? null,
+    breakpointsSet: new Set(breakpoints),
+    readOnlyLocked,
+    flyoutCollapsed: effectiveFlyoutCollapsed,
+  });
+  uiBindingsRef.current = {
+    onToggleBreakpoint,
+    onEditChannelAlias,
+    onToggleSharedFunction: onToggleSharedFunction ?? null,
+    breakpointsSet: new Set(breakpoints),
+    readOnlyLocked,
+    flyoutCollapsed: effectiveFlyoutCollapsed,
+  };
 
   const refreshFlyout = useCallback(
     (catId: string, query: string) => {
@@ -574,6 +629,9 @@ export const BlocklyWorkbench = forwardRef<
 
     const ws = Blockly.inject(el, {
       renderer: MICRO_ZELOS_RENDERER_NAME,
+      plugins: {
+        metricsManager: PolyMetricsManager,
+      },
       theme: theme === 'dark' ? polyblockDarkTheme : polyblockLightTheme,
       media: './blockly-media/',
       toolbox: buildFlyoutToolbox(
@@ -607,18 +665,14 @@ export const BlocklyWorkbench = forwardRef<
     });
 
     workspaceRef.current = ws;
-    // Bind this canvas instance's CompileContext into WeakMap BEFORE loading any blocks
-    // so ChannelIdFieldDropdown / ScriptNameFieldDropdown read fresh aliases & sibling scripts.
+    // Bind this canvas instance's CompileContext & UI hooks into WeakMaps BEFORE loading any blocks
+    // so ChannelIdFieldDropdown / ScriptNameFieldDropdown & ContextMenuRegistry read fresh per-canvas state.
     bindWorkspaceContext(ws, compileContextRef.current);
-
-    // Ensure Blockly MetricsManager reports flyout width=0 whenever collapsed (manual or runtime read-only)
-    // so scroll(0, 0), scrollCenter(), and centerOnBlock() use the full dot-grid canvas with zero phantom margin.
-    const metricsMgr = ws.getMetricsManager();
-    const origGetFlyoutMetrics = metricsMgr.getFlyoutMetrics.bind(metricsMgr);
-    metricsMgr.getFlyoutMetrics = (own?: boolean) => {
-      const m = origGetFlyoutMetrics(own);
-      return effectiveFlyoutCollapsedRef.current ? { ...m, width: 0 } : m;
-    };
+    workspaceUiBindings.set(ws, uiBindingsRef.current);
+    bindWorkspaceChannelAliasPromptHandler(
+      ws,
+      uiBindingsRef.current.onEditChannelAlias,
+    );
 
     ws.registerButtonCallback('CREATE_SHARED_VARIABLE', () => {
       if (readOnlyLockedRef.current) return;
@@ -803,12 +857,29 @@ export const BlocklyWorkbench = forwardRef<
     };
   }, [refreshFlyout, syncFlyoutWidth]);
 
-  // Synchronize live CompileContext strictly into this workspace's WeakMap entry (before effects/paint)
+  // Synchronize live CompileContext & per-workspace UI hooks strictly into WeakMaps (before effects/paint)
   useLayoutEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
     bindWorkspaceContext(ws, compileContext);
-  }, [compileContext]);
+    workspaceUiBindings.set(ws, {
+      onToggleBreakpoint,
+      onEditChannelAlias,
+      onToggleSharedFunction: onToggleSharedFunction ?? null,
+      breakpointsSet: new Set(breakpoints),
+      readOnlyLocked,
+      flyoutCollapsed: effectiveFlyoutCollapsed,
+    });
+    bindWorkspaceChannelAliasPromptHandler(ws, onEditChannelAlias);
+  }, [
+    compileContext,
+    onToggleBreakpoint,
+    onEditChannelAlias,
+    onToggleSharedFunction,
+    breakpoints,
+    readOnlyLocked,
+    effectiveFlyoutCollapsed,
+  ]);
 
   // Sync theme updates live
   useEffect(() => {

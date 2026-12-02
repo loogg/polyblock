@@ -7,6 +7,8 @@ import {
   triggerChannelAliasPrompt,
 } from './workspaceContextBridge';
 
+export const CHANNEL_ID_FIELD_TYPE = 'field_channel_id';
+
 export interface ChannelFieldOptions {
   configKey?: string;
   prefix?: string;
@@ -19,6 +21,8 @@ export interface ChannelFieldOptions {
  * Dynamic Blockly FieldDropdown for per-handle integer channel pools (0..N-1).
  * Strictly isolated by `configKey` so multiple channel-pool packs (e.g. timers, PWM, CAN)
  * never collide in counts, prefixes, or handle-local aliases.
+ * Registered via official `Blockly.fieldRegistry.register('field_channel_id', ...)` so
+ * declarative extension JSON blocks use `Blockly.defineBlocksWithJsonArray` natively.
  */
 export class ChannelIdFieldDropdown extends Blockly.FieldDropdown {
   readonly configKey: string;
@@ -27,6 +31,19 @@ export class ChannelIdFieldDropdown extends Blockly.FieldDropdown {
   readonly defaultCount: number;
   readonly maxCount: number;
   private pendingValue: string | null = null;
+
+  static override fromJson(
+    options: Record<string, unknown>,
+  ): ChannelIdFieldDropdown {
+    return new ChannelIdFieldDropdown({
+      configKey: typeof options.configKey === 'string' ? options.configKey : undefined,
+      prefix: typeof options.prefix === 'string' ? options.prefix : undefined,
+      label: typeof options.label === 'string' ? options.label : undefined,
+      defaultCount:
+        typeof options.defaultCount === 'number' ? options.defaultCount : undefined,
+      maxCount: typeof options.maxCount === 'number' ? options.maxCount : undefined,
+    });
+  }
 
   constructor(opts: ChannelFieldOptions = {}) {
     const configKey = opts.configKey || 'default';
@@ -83,7 +100,8 @@ export class ChannelIdFieldDropdown extends Blockly.FieldDropdown {
         prefix: this.prefix,
         label: this.poolLabel,
       };
-      setTimeout(() => triggerChannelAliasPrompt(req), 0);
+      const ws = this.getSourceBlock()?.workspace ?? null;
+      setTimeout(() => triggerChannelAliasPrompt(req, ws), 0);
       return null;
     }
     if (typeof newValue === 'string' && /^\d+$/.test(newValue)) {
@@ -97,6 +115,20 @@ export class ChannelIdFieldDropdown extends Blockly.FieldDropdown {
     this.pendingValue = null;
     return res;
   }
+}
+
+let channelFieldRegistered = false;
+
+export function registerChannelIdField(): void {
+  if (channelFieldRegistered) return;
+  if (Blockly.registry.hasItem(Blockly.registry.Type.FIELD, CHANNEL_ID_FIELD_TYPE)) {
+    Blockly.fieldRegistry.unregister(CHANNEL_ID_FIELD_TYPE);
+  }
+  Blockly.fieldRegistry.register(
+    CHANNEL_ID_FIELD_TYPE,
+    ChannelIdFieldDropdown as unknown as Blockly.fieldRegistry.RegistrableField,
+  );
+  channelFieldRegistered = true;
 }
 
 export function createChannelIdField(
