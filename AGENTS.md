@@ -30,4 +30,4 @@
 ## 3. 交付与发布硬门禁
 
 - **每次架构或 UI 改动交付前必须全绿通过**：`npx tsc -b` → `npm test`（含真实 Lua WASM / MicroPython WASM / 原生 JS Worker 集成测试与架构门禁）→ `npx vite build` → 真实浏览器 E2E 与目视排版核查。
-- **严禁擅自发布**：未经用户明确指令，**严禁**执行 `git push` 或线上部署；`.agents/`、`skills-lock.json` 与 `.tmp-test/` 保持本地忽略。
+- **功能闭环自动本地提交，但严禁擅自发布**：每完成一个独立功能或修复并通过上述全部 4 关门禁后，直接执行规范化的本地 `git commit`（无需等待用户额外确认）；未经用户明确指令，**严禁**执行 `git push` 或线上部署；`.agents/`、`skills-lock.json` 与 `.tmp-test/` 保持本地忽略。
