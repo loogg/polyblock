@@ -28,7 +28,8 @@
 +------------------------------------------------------------------------------+
 |            Layer 0 · 通用编程内核 (src/core/blocks + src/core/projects)       |
 |  - MicroZelosRenderer + Light/Dark Theme + 10 个核心积木分类 (10..90，含字典) |
-|  - WeakMap<Blockly.Workspace, Context> 按画布实例隔离（零渲染期全局副作用）  |
+|  - 官方 Blockly 钩子: fieldRegistry / plugins.metricsManager / Extensions    |
+|  - WeakMap<Workspace, Context/CodegenPass/UiBindings> 全链路按画布隔离可重入 |
 |  - 三层工程树: Project -> RuntimeHandle -> ProjectScript (含只读 shared 模块)  |
 |  - 3 级变量作用域 (共享/文件全局/提升局部) + 纯循环局部隔离 + 2 级函数作用域   |
 +---------------------------------------+--------------------------------------+

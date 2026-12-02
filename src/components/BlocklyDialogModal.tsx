@@ -153,9 +153,12 @@ export function BlocklyDialogModal({
   const isCreateVar = request.kind === 'create-variable';
   const isCreateFn = request.kind === 'create-function';
   const isPrompt = request.kind === 'prompt';
+  const isLocalVarPrompt =
+    isPrompt && request.message.includes('局部变量');
   const isVariablePrompt =
     isCreateVar ||
     (isPrompt &&
+      !isLocalVarPrompt &&
       (request.message.includes('变量') ||
         request.message.toLowerCase().includes('variable')));
   const isRenamePrompt =
@@ -211,6 +214,9 @@ export function BlocklyDialogModal({
         effectiveScope === 'shared' ? '跨文件公共函数' : '本文件函数',
       );
     }
+    if (isLocalVarPrompt) {
+      return validateSharedVariableName(draft, [], undefined, '局部变量');
+    }
     if (!isVariablePrompt) {
       return draft.trim()
         ? ({ valid: true, trimmed: draft.trim() } as const)
@@ -239,6 +245,7 @@ export function BlocklyDialogModal({
     handleSharedVars,
     isCreateFn,
     isCreateVar,
+    isLocalVarPrompt,
     isPrompt,
     isRenamePrompt,
     isVariablePrompt,
@@ -324,13 +331,15 @@ export function BlocklyDialogModal({
         ? '新建跨文件全局变量'
         : '新建单文件全局变量'
       : isPrompt
-        ? isRenamePrompt
-          ? renamingIsShared
-            ? '重命名跨文件全局变量'
-            : '重命名单文件全局变量'
-          : isVariablePrompt
-            ? '新建变量'
-            : request.message
+        ? isLocalVarPrompt
+          ? '命名局部变量'
+          : isRenamePrompt
+            ? renamingIsShared
+              ? '重命名跨文件全局变量'
+              : '重命名单文件全局变量'
+            : isVariablePrompt
+              ? '新建变量'
+              : request.message
         : request.kind === 'confirm'
           ? '请确认操作'
           : '提示';
@@ -452,7 +461,7 @@ export function BlocklyDialogModal({
                 </div>
               )}
 
-              {(isVariablePrompt || isCreateFn) && (
+              {(isVariablePrompt || isLocalVarPrompt || isCreateFn) && (
                 <div
                   style={{
                     display: 'flex',
@@ -476,13 +485,15 @@ export function BlocklyDialogModal({
                     </strong>
                   </span>
                   <span className="count-badge">
-                    {isCreateFn
-                      ? effectiveScope === 'shared'
-                        ? '跨文件公共 · shared.fn()'
-                        : '本文件私有 · 仅本脚本'
-                      : effectiveScope === 'shared'
-                        ? '跨文件全局 · shared.xxx'
-                        : '单文件全局 · 仅本脚本'}
+                    {isLocalVarPrompt
+                      ? '局部临时变量 · 仅当前回调/函数'
+                      : isCreateFn
+                        ? effectiveScope === 'shared'
+                          ? '跨文件公共 · shared.fn()'
+                          : '本文件私有 · 仅本脚本'
+                        : effectiveScope === 'shared'
+                          ? '跨文件全局 · shared.xxx'
+                          : '单文件全局 · 仅本脚本'}
                   </span>
                 </div>
               )}
@@ -517,15 +528,17 @@ export function BlocklyDialogModal({
                       touched && !validation.valid ? 'var(--danger)' : undefined,
                   }}
                   placeholder={
-                    isCreateFn
-                      ? effectiveScope === 'shared'
-                        ? '输入跨文件函数名（如 clamp、double_val、calc_crc）'
-                        : '输入私有函数名（如 helper、step_once）'
-                      : isVariablePrompt
+                    isLocalVarPrompt
+                      ? '输入局部变量名（如 tmp、cur_temp、步差）'
+                      : isCreateFn
                         ? effectiveScope === 'shared'
-                          ? '输入跨文件变量名（如 led_on、ticks、状态）'
-                          : '输入单文件变量名（如 total、step、计数）'
-                        : '请输入内容'
+                          ? '输入跨文件函数名（如 clamp、double_val、calc_crc）'
+                          : '输入私有函数名（如 helper、step_once）'
+                        : isVariablePrompt
+                          ? effectiveScope === 'shared'
+                            ? '输入跨文件变量名（如 led_on、ticks、状态）'
+                            : '输入单文件变量名（如 total、step、计数）'
+                          : '请输入内容'
                   }
                   maxLength={32}
                   value={draft}

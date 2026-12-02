@@ -3,7 +3,12 @@ import '@blockly/block-plus-minus';
 import * as zhHans from 'blockly/msg/zh-hans';
 import { extensionRegistry } from '../extensions/registry';
 import { registerChannelIdField } from './channelField';
-import { getSiblingScriptDropdownOptions } from './workspaceContextBridge';
+import { LOCAL_VAR_FIELD_TYPE, registerScopedFields } from './scopedFields';
+import {
+  getActiveHandleScripts,
+  getActiveHandleSharedFunctions,
+  getSiblingScriptDropdownOptions,
+} from './workspaceContextBridge';
 
 export const SCRIPT_NAME_FIELD_TYPE = 'field_script_name';
 
@@ -84,6 +89,7 @@ export function registerPolyBlocks(): void {
 
   // Register custom PolyBlock field types into official `Blockly.fieldRegistry`
   registerChannelIdField();
+  registerScopedFields();
   if (Blockly.registry.hasItem(Blockly.registry.Type.FIELD, SCRIPT_NAME_FIELD_TYPE)) {
     Blockly.fieldRegistry.unregister(SCRIPT_NAME_FIELD_TYPE);
   }
@@ -182,7 +188,7 @@ export function registerPolyBlocks(): void {
       type: 'poly_local_set',
       message0: '局部变量 %1 = %2',
       args0: [
-        { type: 'field_input', name: 'NAME', text: 'tmp' },
+        { type: LOCAL_VAR_FIELD_TYPE, name: 'NAME', text: 'tmp' },
         { type: 'input_value', name: 'VALUE' },
       ],
       inputsInline: true,
@@ -190,15 +196,15 @@ export function registerPolyBlocks(): void {
       nextStatement: null,
       style: 'variable_local_blocks',
       tooltip:
-        '声明或赋值仅在当前回调/函数体内有效的局部变量（在所属作用域顶部自动提升声明，不污染文件或句柄全局变量）。',
+        '声明或赋值仅在当前回调/函数体内有效的局部变量（下拉可选同作用域已有局部变量或新建，自动提升声明，不污染文件或句柄全局变量）。',
     },
     {
       type: 'poly_local_get',
       message0: '局部 %1',
-      args0: [{ type: 'field_input', name: 'NAME', text: 'tmp' }],
+      args0: [{ type: LOCAL_VAR_FIELD_TYPE, name: 'NAME', text: 'tmp' }],
       output: null,
       style: 'variable_local_blocks',
-      tooltip: '读取当前回调或函数内定义的局部变量。',
+      tooltip: '读取当前回调或函数内定义的局部变量（下拉自动列出当前作用域内已有局部变量）。',
     },
 
     // --- 文本辅助 ---
@@ -515,4 +521,161 @@ export function registerPolyBlocks(): void {
   extensionRegistry.ensureInitialized();
 
   blocksRegistered = true;
+}
+
+interface SharedFnCallBlockLike extends Blockly.Block {
+  sharedFnMeta_?: { scriptName: string; fnName: string; params: string[] };
+  rebuildSharedCallShape_?: () => void;
+}
+
+/**
+ * Reconciles all `poly_call_shared_noreturn` / `poly_call_shared_return` blocks in `workspace`
+ * against the handle's authoritative shared-function definitions (from `WeakMap` `handleScripts`
+ * + live procedure blocks in `workspace`).
+ *
+ * - Automatically updates `params` & `scriptName` (preserving connected argument child blocks)
+ *   whenever a shared function's parameters are added, renamed, or removed.
+ * - Flags a non-destructive block warning if the referenced shared function was deleted, converted
+ *   to private, or changed return-value kind.
+ * - Returns `true` if any call block's shape or metadata was updated.
+ */
+export function reconcileSharedCallBlocks(
+  workspace: Blockly.Workspace,
+): boolean {
+  const sharedFns = getActiveHandleSharedFunctions(workspace);
+  const handleScripts = getActiveHandleScripts(workspace);
+  if (sharedFns === null || handleScripts.length === 0) return false;
+
+  const sharedSet = new Set(sharedFns.map((n) => n.trim()).filter(Boolean));
+  const liveMetaByName = new Map<
+    string,
+    { scriptName: string; params: string[]; hasReturn: boolean }
+  >();
+
+  for (const scr of handleScripts) {
+    for (const fn of scr.declaredFunctions ?? []) {
+      if (sharedSet.has(fn.name) && !liveMetaByName.has(fn.name)) {
+        liveMetaByName.set(fn.name, {
+          scriptName: scr.name,
+          params: [...fn.params],
+          hasReturn: fn.hasReturn,
+        });
+      }
+    }
+  }
+
+  // Override with freshest live procedure blocks on the current workspace (if any)
+  for (const top of workspace.getTopBlocks(false)) {
+    if (top.isShadow() || !top.isEnabled()) continue;
+    if (
+      top.type !== 'procedures_defnoreturn' &&
+      top.type !== 'procedures_defreturn'
+    ) {
+      continue;
+    }
+    const fnName = String(top.getFieldValue('NAME') ?? '').trim();
+    if (!fnName || !sharedSet.has(fnName)) continue;
+    const proc = top as Blockly.Block & {
+      getProcedureDef?: () => [string, string[], boolean];
+    };
+    const def = proc.getProcedureDef?.();
+    const params = Array.isArray(def?.[1]) ? def[1].map(String) : [];
+    const existing = liveMetaByName.get(fnName);
+    liveMetaByName.set(fnName, {
+      scriptName: existing?.scriptName ?? 'shared',
+      params,
+      hasReturn: top.type === 'procedures_defreturn',
+    });
+  }
+
+  let changed = false;
+  const wasEnabled = Blockly.Events.isEnabled();
+  for (const blk of workspace.getAllBlocks(false)) {
+    if (blk.isShadow()) continue;
+    if (
+      blk.type !== 'poly_call_shared_noreturn' &&
+      blk.type !== 'poly_call_shared_return'
+    ) {
+      continue;
+    }
+    const callBlk = blk as SharedFnCallBlockLike;
+    const meta = callBlk.sharedFnMeta_;
+    if (!meta?.fnName) continue;
+
+    const live = liveMetaByName.get(meta.fnName);
+    if (!live) {
+      blk.setWarningText(
+        `跨文件公共函数「${meta.fnName}」当前未定义或已转为私有函数，请检查源脚本`,
+      );
+      continue;
+    }
+
+    const expectedReturn = blk.type === 'poly_call_shared_return';
+    if (live.hasReturn !== expectedReturn) {
+      blk.setWarningText(
+        `公共函数「${meta.fnName}」返回值类型已变更为${live.hasReturn ? '带返回值' : '无返回值'}，请重新从函数抽屉拖入调用积木`,
+      );
+    } else {
+      blk.setWarningText(null);
+    }
+
+    const sameScript = meta.scriptName === live.scriptName;
+    const sameParams =
+      meta.params.length === live.params.length &&
+      meta.params.every((p, idx) => p === live.params[idx]);
+    if (!sameScript || !sameParams) {
+      if (wasEnabled) Blockly.Events.disable();
+      try {
+        callBlk.sharedFnMeta_ = {
+          scriptName: live.scriptName,
+          fnName: meta.fnName,
+          params: [...live.params],
+        };
+        callBlk.rebuildSharedCallShape_?.();
+        changed = true;
+      } finally {
+        if (wasEnabled) Blockly.Events.enable();
+      }
+    }
+  }
+  return changed;
+}
+
+/**
+ * Renames matching `poly_call_shared_*` call blocks directly on a live workspace
+ * when a shared function is renamed in its defining script.
+ */
+export function renameSharedCallBlocksInWorkspace(
+  workspace: Blockly.Workspace,
+  oldName: string,
+  newName: string,
+): boolean {
+  const from = oldName.trim();
+  const to = newName.trim();
+  if (!from || !to || from === to) return false;
+  let changed = false;
+  const wasEnabled = Blockly.Events.isEnabled();
+  for (const blk of workspace.getAllBlocks(false)) {
+    if (blk.isShadow()) continue;
+    if (
+      blk.type !== 'poly_call_shared_noreturn' &&
+      blk.type !== 'poly_call_shared_return'
+    ) {
+      continue;
+    }
+    const callBlk = blk as SharedFnCallBlockLike;
+    if (callBlk.sharedFnMeta_?.fnName !== from) continue;
+    if (wasEnabled) Blockly.Events.disable();
+    try {
+      callBlk.sharedFnMeta_ = {
+        ...callBlk.sharedFnMeta_,
+        fnName: to,
+      };
+      callBlk.rebuildSharedCallShape_?.();
+      changed = true;
+    } finally {
+      if (wasEnabled) Blockly.Events.enable();
+    }
+  }
+  return changed;
 }

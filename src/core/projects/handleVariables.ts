@@ -615,3 +615,97 @@ export function applyHandleVariableMutation(
     keptInSiblings,
   };
 }
+
+/**
+ * Pure immutable JSON transform that propagates a cross-file shared function rename
+ * into every `poly_call_shared_noreturn` / `poly_call_shared_return` block across all
+ * scripts in `handle`.
+ */
+export function renameSharedFunctionCallsInHandle(
+  handle: RuntimeHandle,
+  oldName: string,
+  newName: string,
+): RuntimeHandle {
+  const from = oldName.trim();
+  const to = newName.trim();
+  if (!from || !to || from === to) return handle;
+
+  const visitAndPatch = (node: unknown): { value: unknown; changed: boolean } => {
+    if (!node || typeof node !== 'object') {
+      return { value: node, changed: false };
+    }
+    if (Array.isArray(node)) {
+      let anyChanged = false;
+      const mapped = node.map((item) => {
+        const res = visitAndPatch(item);
+        if (res.changed) anyChanged = true;
+        return res.value;
+      });
+      return { value: anyChanged ? mapped : node, changed: anyChanged };
+    }
+    const obj = node as Record<string, unknown>;
+    let changed = false;
+    let nextObj = obj;
+
+    if (
+      (obj.type === 'poly_call_shared_noreturn' ||
+        obj.type === 'poly_call_shared_return') &&
+      obj.extraState &&
+      typeof obj.extraState === 'object' &&
+      (obj.extraState as Record<string, unknown>).fnName === from
+    ) {
+      nextObj = {
+        ...nextObj,
+        extraState: {
+          ...(obj.extraState as Record<string, unknown>),
+          fnName: to,
+        },
+      };
+      changed = true;
+    }
+
+    for (const key of ['blocks', 'inputs', 'next', 'block'] as const) {
+      if (nextObj[key] !== undefined) {
+        const sub = visitAndPatch(nextObj[key]);
+        if (sub.changed) {
+          if (nextObj === obj) nextObj = { ...obj };
+          nextObj[key] = sub.value;
+          changed = true;
+        }
+      }
+    }
+    // Also recurse into every named input wrapper (`inputs: { ARG0: { block: ... } }`)
+    if (obj.inputs && typeof obj.inputs === 'object' && !Array.isArray(obj.inputs)) {
+      const inputsRec = nextObj.inputs as Record<string, unknown>;
+      let inputsChanged = false;
+      const nextInputs: Record<string, unknown> = { ...inputsRec };
+      for (const [k, v] of Object.entries(inputsRec)) {
+        const sub = visitAndPatch(v);
+        if (sub.changed) {
+          nextInputs[k] = sub.value;
+          inputsChanged = true;
+        }
+      }
+      if (inputsChanged) {
+        if (nextObj === obj) nextObj = { ...obj };
+        nextObj.inputs = nextInputs;
+        changed = true;
+      }
+    }
+
+    return { value: nextObj, changed };
+  };
+
+  let handleChanged = false;
+  const nextScripts = handle.scripts.map((scr) => {
+    const res = visitAndPatch(scr.workspace);
+    if (!res.changed) return scr;
+    handleChanged = true;
+    return {
+      ...scr,
+      workspace: res.value as Record<string, unknown>,
+    };
+  });
+
+  return handleChanged ? { ...handle, scripts: nextScripts } : handle;
+}

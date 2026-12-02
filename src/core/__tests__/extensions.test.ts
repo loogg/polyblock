@@ -2503,6 +2503,31 @@ describe('Declarative Extension Pack & Capability-Driven Target Profile System',
         `${filePath}: inject official plugins.metricsManager instead of monkey-patching metricsMgr.getFlyoutMetrics`,
       ).not.toMatch(/metricsMgr\.getFlyoutMetrics\s*=/);
     }
+
+    // 14. Re-entrant per-workspace codegenContext & dedicated Blockly Generator subclasses:
+    //     zero `origInit` monkey-patches, zero regex scraping of `defs.variables`, and zero global `codegenContext` singleton.
+    const codegenCtxSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/core/backends/codegenContext.ts'),
+      'utf8',
+    );
+    expect(
+      codegenCtxSrc,
+      'codegenContext.ts must isolate CodegenPassContext per workspace via WeakMap (no global singleton)',
+    ).not.toMatch(/\bexport\s+const\s+codegenContext\b/);
+    const pluginLangFiles = collectSourceFiles(
+      path.join(repoRoot, 'src/plugins/languages'),
+    );
+    for (const filePath of pluginLangFiles) {
+      const src = fs.readFileSync(filePath, 'utf8');
+      expect(
+        src,
+        `${filePath}: subclass Blockly generators cleanly instead of monkey-patching origInit`,
+      ).not.toMatch(/\borigInit\b/);
+      expect(
+        src,
+        `${filePath}: store per-root local declarations inside re-entrant CodegenPassContext instead of module-level Maps`,
+      ).not.toMatch(/\b(?:lua|js)DeclaredLocalsByRoot\b/);
+    }
   });
 
   it('performs incremental libs[] rescan preserving custom Chinese wording, adding new languages/functions, flagging removals safely, and supports Pack Studio create/clone helpers', () => {

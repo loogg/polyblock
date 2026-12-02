@@ -14,7 +14,8 @@ import {
 import { BaseScriptBackend } from '../backends/baseBackend';
 import {
   formatSharedVarRef,
-  resetCodegenPassContext,
+  getCodegenPassContext,
+  withCodegenPassContext,
 } from '../backends/codegenContext';
 import { sanitizeLocalIdent } from '../backends/scopeAnalysis';
 import type {
@@ -669,42 +670,84 @@ describe('Language dialects, BaseScriptBackend, Runner fallback & WorkerProtocol
     expect(formatSupportedExtensionsLabel()).toBe('.lua / .py / .js');
   });
 
-  it('implements Lua, Python, and JavaScript backends via BaseScriptBackend and unifies formatSharedVarRef', () => {
+  it('implements Lua, Python, and JavaScript backends via BaseScriptBackend and unifies re-entrant per-workspace formatSharedVarRef', () => {
     expect(backendRegistry.get('lua')).toBeInstanceOf(BaseScriptBackend);
     expect(backendRegistry.get('python')).toBeInstanceOf(BaseScriptBackend);
     expect(backendRegistry.get('js')).toBeInstanceOf(BaseScriptBackend);
 
     const fakeGen = { getVariableName: (id: string) => `local_${id}` };
+    const wsA = new Blockly.Workspace();
+    const wsB = new Blockly.Workspace();
+    const fakeBlkA = { workspace: wsA } as unknown as Blockly.Block;
+    const fakeBlkB = { workspace: wsB } as unknown as Blockly.Block;
     try {
-      resetCodegenPassContext({
-        debugPass: false,
-        compilingSharedModule: false,
-        sharedModuleName: 'shared',
-        sharedVarIdToAttr: new Map([['v1', 'counter']]),
-        sharedVarIdents: new Set(['counter']),
-      });
-      expect(
-        formatSharedVarRef('v1', fakeGen, undefined, { bareAttrInSharedModule: false }),
-      ).toBe('shared.counter');
-      expect(
-        formatSharedVarRef('v2', fakeGen, undefined, { bareAttrInSharedModule: false }),
-      ).toBe('local_v2');
+      withCodegenPassContext(
+        wsA,
+        {
+          debugPass: false,
+          compilingSharedModule: false,
+          sharedModuleName: 'shared',
+          sharedVarIdToAttr: new Map([['v1', 'counter']]),
+          sharedVarIdents: new Set(['counter']),
+        },
+        (ctxA) => {
+          expect(
+            formatSharedVarRef('v1', fakeGen, fakeBlkA, { bareAttrInSharedModule: false }),
+          ).toBe('shared.counter');
+          expect(ctxA.usedSharedModule).toBe(true);
+          expect(
+            formatSharedVarRef('v2', fakeGen, fakeBlkA, { bareAttrInSharedModule: false }),
+          ).toBe('local_v2');
 
-      resetCodegenPassContext({
-        debugPass: false,
-        compilingSharedModule: true,
-        sharedModuleName: 'shared',
-        sharedVarIdToAttr: new Map([['v1', 'counter']]),
-        sharedVarIdents: new Set(['counter']),
-      });
-      expect(
-        formatSharedVarRef('v1', fakeGen, undefined, { bareAttrInSharedModule: false }),
-      ).toBe('shared.counter');
-      expect(
-        formatSharedVarRef('v1', fakeGen, undefined, { bareAttrInSharedModule: true }),
-      ).toBe('counter');
+          // Nested re-entrant pass on wsB AND nested pass on wsA stay 100% isolated & restored!
+          withCodegenPassContext(
+            wsB,
+            {
+              debugPass: true,
+              compilingSharedModule: true,
+              sharedModuleName: 'shared_b',
+              sharedVarIdToAttr: new Map([['v1', 'alt_counter']]),
+              sharedVarIdents: new Set(['alt_counter']),
+            },
+            () => {
+              expect(
+                formatSharedVarRef('v1', fakeGen, fakeBlkB, { bareAttrInSharedModule: false }),
+              ).toBe('shared_b.alt_counter');
+              expect(
+                formatSharedVarRef('v1', fakeGen, fakeBlkB, { bareAttrInSharedModule: true }),
+              ).toBe('alt_counter');
+              // Outer wsA remains untouched during wsB pass
+              expect(
+                formatSharedVarRef('v1', fakeGen, fakeBlkA, { bareAttrInSharedModule: false }),
+              ).toBe('shared.counter');
+            },
+          );
+
+          withCodegenPassContext(
+            wsA,
+            {
+              debugPass: true,
+              compilingSharedModule: true,
+              sharedModuleName: 'shared',
+              sharedVarIdToAttr: new Map([['v1', 'counter']]),
+              sharedVarIdents: new Set(['counter']),
+            },
+            () => {
+              expect(
+                formatSharedVarRef('v1', fakeGen, fakeBlkA, { bareAttrInSharedModule: true }),
+              ).toBe('counter');
+              expect(getCodegenPassContext(wsA).debugPass).toBe(true);
+            },
+          );
+
+          // Outer wsA pass context unconditionally restored after inner nested pass
+          expect(getCodegenPassContext(wsA).debugPass).toBe(false);
+          expect(getCodegenPassContext(wsA).compilingSharedModule).toBe(false);
+        },
+      );
     } finally {
-      resetCodegenPassContext({ debugPass: false });
+      wsA.dispose();
+      wsB.dispose();
     }
   });
 

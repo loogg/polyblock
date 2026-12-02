@@ -1,5 +1,9 @@
 import * as Blockly from 'blockly';
-import { javascriptGenerator, Order } from 'blockly/javascript';
+import {
+  JavascriptGenerator,
+  javascriptGenerator as builtinJavascriptGenerator,
+  Order,
+} from 'blockly/javascript';
 import {
   getActiveHandleSharedFunctions,
   getActiveScriptVarInitials,
@@ -17,8 +21,8 @@ import {
   type WorkspacePassAnalysis,
 } from '../../../core/backends/baseBackend';
 import {
-  codegenContext,
   formatSharedVarRef,
+  getCodegenPassContext,
   type CodegenPassContextOptions,
 } from '../../../core/backends/codegenContext';
 import { getUnifiedHatSpec } from '../../../core/backends/eventMode';
@@ -295,8 +299,99 @@ export const JS_DIALECT = {
   },
 } as const satisfies LanguageDialect<'js'>;
 
+/**
+ * Dedicated JavascriptGenerator subclass so we NEVER mutate Blockly's global `javascriptGenerator`
+ * and directly emit structured `let x = <initialValue>;` declarations in `init(workspace)` (zero regex scraping).
+ */
+class PolyJavascriptGenerator extends JavascriptGenerator {
+  constructor() {
+    super();
+    Object.assign(this.forBlock, builtinJavascriptGenerator.forBlock);
+  }
+
+  override init(workspace: Blockly.Workspace): void {
+    Blockly.CodeGenerator.prototype.init.call(this, workspace);
+    if (!this.nameDB_) {
+      this.nameDB_ = new Blockly.Names(this.RESERVED_WORDS_);
+    } else {
+      this.nameDB_.reset();
+    }
+    this.nameDB_.setVariableMap(workspace.getVariableMap());
+    this.nameDB_.populateVariables(workspace);
+    this.nameDB_.populateProcedures(workspace);
+
+    const passCtx = getCodegenPassContext(workspace);
+    const sharedIdents = passCtx.sharedVarIdents;
+    const usedIdents = passCtx.usedVarIdents;
+    const scriptInitials = getActiveScriptVarInitials(workspace);
+
+    const kept: string[] = [];
+    const declaredTopIdents = new Set<string>();
+    if (!passCtx.compilingSharedModule) {
+      const devvars = Blockly.Variables.allDeveloperVariables(workspace);
+      for (const devName of devvars) {
+        const ident = this.nameDB_.getName(
+          devName,
+          Blockly.Names.NameType.DEVELOPER_VARIABLE,
+        );
+        if (declaredTopIdents.has(ident) || sharedIdents.has(ident)) continue;
+        if (usedIdents !== null && !usedIdents.has(ident)) continue;
+        declaredTopIdents.add(ident);
+        kept.push(`let ${ident} = null;`);
+      }
+
+      const variables = Blockly.Variables.allUsedVarModels(workspace);
+      for (const v of variables) {
+        const ident = this.getVariableName(v.getId());
+        if (declaredTopIdents.has(ident) || sharedIdents.has(ident)) continue;
+        if (usedIdents !== null && !usedIdents.has(ident)) continue;
+        declaredTopIdents.add(ident);
+        kept.push(
+          `let ${ident} = ${formatInitialValueForDialect(scriptInitials[v.getName()], JS_DIALECT)};`,
+        );
+      }
+
+      // Hoist floating top-level `poly_local_set` variables (including chains stacked under `poly_require_script`),
+      // skipping names already declared as single-file globals to prevent duplicate `let` SyntaxErrors & TDZ crashes.
+      for (const top of workspace.getTopBlocks(false)) {
+        if (top.isShadow() || !top.isEnabled()) continue;
+        if (
+          top.type === 'procedures_defnoreturn' ||
+          top.type === 'procedures_defreturn' ||
+          Boolean(getUnifiedHatSpec(top.type))
+        ) {
+          continue;
+        }
+        for (const desc of top.getDescendants(false)) {
+          if (desc.isShadow() || !desc.isEnabled() || desc.type !== 'poly_local_set') {
+            continue;
+          }
+          const ident = sanitizeLocalIdent(String(desc.getFieldValue('NAME') || 'tmp'));
+          let set = passCtx.hoistedLocalsByRoot.get(top.id);
+          if (!set) {
+            set = new Set<string>();
+            passCtx.hoistedLocalsByRoot.set(top.id, set);
+          }
+          set.add(ident);
+          if (!declaredTopIdents.has(ident)) {
+            declaredTopIdents.add(ident);
+            kept.push(`let ${ident} = null;`);
+          }
+        }
+      }
+    }
+
+    if (kept.length > 0) {
+      this.definitions_['variables'] = kept.join('\n');
+    } else {
+      delete this.definitions_['variables'];
+    }
+    this.isInitialized = true;
+  }
+}
+
+const javascriptGenerator = new PolyJavascriptGenerator();
 let jsGeneratorsRegistered = false;
-let jsDeclaredLocalsByRoot = new Map<string, Set<string>>();
 
 function formatJsVarRef(
   varId: string,
@@ -320,7 +415,7 @@ function formatJsZeroBasedIndex(rawIdx: string): string {
 
 /**
  * Collects ALL `poly_local_set` variable identifiers used anywhere inside the given root blocks
- * (both top-level and nested branches/loops) and marks them in `codegenContext.hoistedLocalsByRoot`
+ * (both top-level and nested branches/loops) and marks them in the workspace's `hoistedLocalsByRoot`
  * so JS emits a single `let ident = null;` at function top (preventing duplicate `let` SyntaxErrors
  * and avoiding block-scope leaks across `if`/`else` branches).
  */
@@ -330,20 +425,21 @@ function buildJsHoistedLocalsLine(
   indent = '  ',
   excludeIdents?: Set<string>,
 ): string {
+  const passCtx = getCodegenPassContext(rootBlocks[0]?.workspace);
   const ordered: string[] = [];
   const seen = new Set<string>();
 
   for (const root of rootBlocks) {
     const bodyRoot = root.getInputTargetBlock(bodyInputName);
     if (!bodyRoot) continue;
-    let rootSet = codegenContext.hoistedLocalsByRoot.get(root.id);
+    let rootSet = passCtx.hoistedLocalsByRoot.get(root.id);
     for (const blk of bodyRoot.getDescendants(false)) {
       if (blk.isShadow() || !blk.isEnabled()) continue;
       if (blk.type !== 'poly_local_set') continue;
       const ident = sanitizeLocalIdent(String(blk.getFieldValue('NAME') || 'tmp'));
       if (!rootSet) {
         rootSet = new Set<string>();
-        codegenContext.hoistedLocalsByRoot.set(root.id, rootSet);
+        passCtx.hoistedLocalsByRoot.set(root.id, rootSet);
       }
       rootSet.add(ident);
       if (excludeIdents?.has(ident)) continue;
@@ -371,94 +467,6 @@ function buildJsSnapObjectLiteral(
 
 export function registerJsBlockGenerators(): void {
   if (jsGeneratorsRegistered) return;
-
-  // Wrap Blockly's javascriptGenerator.init so:
-  // 1) Cross-file shared variables are NOT re-declared at file top
-  // 2) Unused handle-synced variables do NOT pollute top level
-  // 3) Used single-file globals emit clean `let x = <initialValue>;`
-  const origInit = javascriptGenerator.init.bind(javascriptGenerator);
-  javascriptGenerator.init = (workspace: Blockly.Workspace) => {
-    origInit(workspace);
-    const sharedIdents = codegenContext.sharedVarIdents;
-    const usedIdents = codegenContext.usedVarIdents;
-    const scriptInitials = getActiveScriptVarInitials(workspace);
-    const identToVarName = new Map<string, string>();
-    for (const v of workspace.getVariableMap().getAllVariables()) {
-      identToVarName.set(javascriptGenerator.getVariableName(v.getId()), v.getName());
-    }
-
-    const defs = (
-      javascriptGenerator as unknown as { definitions_: Record<string, string> }
-    ).definitions_;
-    if (typeof defs.variables === 'string') {
-      const m = defs.variables.match(/^\s*var\s+([^;]+);/);
-      if (m) {
-        const declared = m[1]
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const kept: string[] = [];
-        for (const ident of declared) {
-          if (codegenContext.compilingSharedModule) continue;
-          if (sharedIdents.has(ident)) continue;
-          if (usedIdents !== null && !usedIdents.has(ident)) continue;
-          const varName = identToVarName.get(ident) ?? ident;
-          kept.push(
-            `let ${ident} = ${formatInitialValueForDialect(scriptInitials[varName], JS_DIALECT)};`,
-          );
-        }
-        if (kept.length > 0) {
-          defs.variables = kept.join('\n');
-        } else {
-          delete defs.variables;
-        }
-      }
-    }
-
-    // Hoist floating top-level `poly_local_set` variables into `defs.variables`
-    // (including chains stacked under `poly_require_script`), skipping names already
-    // declared as single-file globals to prevent duplicate `let` SyntaxErrors & TDZ crashes.
-    if (!codegenContext.compilingSharedModule) {
-      const existingTopDecls = new Set<string>();
-      if (typeof defs.variables === 'string') {
-        for (const m of defs.variables.matchAll(/^let\s+([A-Za-z0-9_$]+)/gm)) {
-          existingTopDecls.add(m[1]);
-        }
-      }
-      const floatingLocals = new Set<string>();
-      for (const top of workspace.getTopBlocks(false)) {
-        if (top.isShadow() || !top.isEnabled()) continue;
-        if (
-          top.type === 'procedures_defnoreturn' ||
-          top.type === 'procedures_defreturn' ||
-          Boolean(getUnifiedHatSpec(top.type))
-        ) {
-          continue;
-        }
-        for (const desc of top.getDescendants(false)) {
-          if (desc.isShadow() || !desc.isEnabled() || desc.type !== 'poly_local_set') {
-            continue;
-          }
-          const ident = sanitizeLocalIdent(String(desc.getFieldValue('NAME') || 'tmp'));
-          let set = codegenContext.hoistedLocalsByRoot.get(top.id);
-          if (!set) {
-            set = new Set<string>();
-            codegenContext.hoistedLocalsByRoot.set(top.id, set);
-          }
-          set.add(ident);
-          if (!existingTopDecls.has(ident)) {
-            floatingLocals.add(ident);
-          }
-        }
-      }
-      if (floatingLocals.size > 0) {
-        const decls = Array.from(floatingLocals).map((id) => `let ${id} = null;`);
-        defs.variables = defs.variables
-          ? `${defs.variables}\n${decls.join('\n')}`
-          : decls.join('\n');
-      }
-    }
-  };
 
   javascriptGenerator.forBlock['variables_get'] = (block, generator) => {
     const ref = formatJsVarRef(
@@ -536,14 +544,15 @@ export function registerJsBlockGenerators(): void {
   };
 
   javascriptGenerator.forBlock['controls_for'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const ref = formatJsVarRef(
       String(block.getFieldValue('VAR') || ''),
       generator,
       block,
     );
     const declPrefix =
-      (codegenContext.compilingSharedModule ||
-        codegenContext.loopOnlyVarIdents.has(ref)) &&
+      (passCtx.compilingSharedModule ||
+        passCtx.loopOnlyVarIdents.has(ref)) &&
       !ref.includes('.')
         ? 'let '
         : '';
@@ -553,7 +562,7 @@ export function registerJsBlockGenerators(): void {
     const rawBranch = generator.statementToCode(block, 'DO');
     const branch =
       rawBranch ||
-      (codegenContext.debugPass ? '  await _poly_yield_check();\n' : '');
+      (passCtx.debugPass ? '  await _poly_yield_check();\n' : '');
 
     const fromNum = Number(from.trim());
     const toNum = Number(to.trim());
@@ -582,6 +591,7 @@ export function registerJsBlockGenerators(): void {
   };
 
   javascriptGenerator.forBlock['controls_forEach'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const ref = formatJsVarRef(
       String(block.getFieldValue('VAR') || ''),
       generator,
@@ -591,10 +601,10 @@ export function registerJsBlockGenerators(): void {
     const rawBranch = generator.statementToCode(block, 'DO');
     const branch =
       rawBranch ||
-      (codegenContext.debugPass ? '  await _poly_yield_check();\n' : '');
+      (passCtx.debugPass ? '  await _poly_yield_check();\n' : '');
     if (
-      (codegenContext.compilingSharedModule ||
-        codegenContext.loopOnlyVarIdents.has(ref)) &&
+      (passCtx.compilingSharedModule ||
+        passCtx.loopOnlyVarIdents.has(ref)) &&
       !ref.includes('.')
     ) {
       return `for (let ${ref} of ${list}) {\n${branch}}\n`;
@@ -604,9 +614,10 @@ export function registerJsBlockGenerators(): void {
 
   // Unified Scheme 1 single-thread coroutine ABI: `on_start` ALWAYS exports as `async function on_start()`
   javascriptGenerator.forBlock['poly_on_start'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const hoistedLocals = buildJsHoistedLocalsLine([block], 'BODY', '  ');
     const body = generator.statementToCode(block, 'BODY');
-    if (codegenContext.debugPass) {
+    if (passCtx.debugPass) {
       return `async function on_start() {\n${hoistedLocals}${body}}\n`;
     }
     return (
@@ -635,21 +646,24 @@ export function registerJsBlockGenerators(): void {
     const rawBranch = generator.statementToCode(block, 'DO');
     const branch =
       rawBranch ||
-      (codegenContext.debugPass ? '  await _poly_yield_check();\n' : '');
+      (getCodegenPassContext(block.workspace).debugPass
+        ? '  await _poly_yield_check();\n'
+        : '');
     const trimmed = times.trim();
     const limitExpr = /^\d+$/.test(trimmed) ? trimmed : `Math.trunc(${times})`;
     return `for (let _count = 0; _count < ${limitExpr}; _count++) {\n${branch}}\n`;
   };
 
   javascriptGenerator.forBlock['poly_for_range'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const variableName = formatJsVarRef(
       String(block.getFieldValue('VAR') || ''),
       generator,
       block,
     );
     const declPrefix =
-      (codegenContext.compilingSharedModule ||
-        codegenContext.loopOnlyVarIdents.has(variableName)) &&
+      (passCtx.compilingSharedModule ||
+        passCtx.loopOnlyVarIdents.has(variableName)) &&
       !variableName.includes('.')
         ? 'let '
         : '';
@@ -659,7 +673,7 @@ export function registerJsBlockGenerators(): void {
     const rawBranch = generator.statementToCode(block, 'DO');
     const branch =
       rawBranch ||
-      (codegenContext.debugPass ? '  await _poly_yield_check();\n' : '');
+      (passCtx.debugPass ? '  await _poly_yield_check();\n' : '');
 
     const byTrim = by.trim();
     const byNum = Number(byTrim);
@@ -693,7 +707,7 @@ export function registerJsBlockGenerators(): void {
     javascriptGenerator.forBlock['controls_whileUntil'] = (block, generator) => {
       const code = origJsWhileUntil(block, generator);
       if (
-        codegenContext.debugPass &&
+        getCodegenPassContext(block.workspace).debugPass &&
         typeof code === 'string' &&
         !block.getInputTargetBlock('DO')
       ) {
@@ -715,15 +729,16 @@ export function registerJsBlockGenerators(): void {
   };
 
   javascriptGenerator.forBlock['poly_local_set'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const rawName = String(block.getFieldValue('NAME') || 'tmp');
     const ident = sanitizeLocalIdent(rawName);
     const val = generator.valueToCode(block, 'VALUE', Order.ASSIGNMENT) || 'null';
     const rootId = block.getRootBlock().id;
-    const isHoisted = codegenContext.hoistedLocalsByRoot.get(rootId)?.has(ident);
-    let declared = jsDeclaredLocalsByRoot.get(rootId);
+    const isHoisted = passCtx.hoistedLocalsByRoot.get(rootId)?.has(ident);
+    let declared = passCtx.declaredLocalsByRoot.get(rootId);
     if (!declared) {
       declared = new Set<string>();
-      jsDeclaredLocalsByRoot.set(rootId, declared);
+      passCtx.declaredLocalsByRoot.set(rootId, declared);
     }
     if (isHoisted || declared.has(ident)) {
       return `${ident} = ${val};\n`;
@@ -821,12 +836,13 @@ export function registerJsBlockGenerators(): void {
     const wrapDef =
       (orig: typeof origDefReturn) =>
       (block: Blockly.Block, generator: typeof javascriptGenerator) => {
+        const passCtx = getCodegenPassContext(block.workspace);
         const rawName = String(block.getFieldValue('NAME') || '').trim();
         const sharedFnSet = new Set(
           getActiveHandleSharedFunctions(block.workspace) ?? [],
         );
         const isSharedFn = sharedFnSet.has(rawName);
-        if (isSharedFn && !codegenContext.compilingSharedModule) {
+        if (isSharedFn && !passCtx.compilingSharedModule) {
           return null;
         }
 
@@ -856,7 +872,7 @@ export function registerJsBlockGenerators(): void {
         const existing = defs[defKey];
         if (typeof existing === 'string') {
           let nextCode = existing;
-          if (isSharedFn && codegenContext.compilingSharedModule) {
+          if (isSharedFn && passCtx.compilingSharedModule) {
             const sharedFnIdent = resolveSharedFnIdent(rawName);
             nextCode = nextCode.replace(
               /(^|\n)(async\s+)?function\s+[A-Za-z0-9_$]+\s*\(/,
@@ -871,8 +887,8 @@ export function registerJsBlockGenerators(): void {
           }
 
           const shouldBeAsync =
-            codegenContext.debugPass ||
-            codegenContext.asyncFnNames.has(rawName);
+            passCtx.debugPass ||
+            passCtx.asyncFnNames.has(rawName);
           if (shouldBeAsync) {
             nextCode = nextCode.replace(/(^|\n)function /, '$1async function ');
           }
@@ -889,17 +905,19 @@ export function registerJsBlockGenerators(): void {
   }
 
   const formatJsProcCall = (
+    workspace: Blockly.Workspace | null | undefined,
     rawName: string,
     fnIdent: string,
     argsStr: string,
     isShared: boolean,
     asExpr: boolean,
   ): string => {
-    const isAsyncClean = codegenContext.asyncFnNames.has(rawName);
-    if (isShared && !codegenContext.compilingSharedModule) {
-      const modName = codegenContext.sharedModuleName || 'shared';
-      codegenContext.usedSharedModule = true;
-      if (codegenContext.debugPass) {
+    const passCtx = getCodegenPassContext(workspace);
+    const isAsyncClean = passCtx.asyncFnNames.has(rawName);
+    if (isShared && !passCtx.compilingSharedModule) {
+      const modName = passCtx.sharedModuleName || 'shared';
+      passCtx.usedSharedModule = true;
+      if (passCtx.debugPass) {
         const callArgs = argsStr
           ? `${JSON.stringify(modName)}, ${JSON.stringify(fnIdent)}, ${argsStr}`
           : `${JSON.stringify(modName)}, ${JSON.stringify(fnIdent)}`;
@@ -915,7 +933,7 @@ export function registerJsBlockGenerators(): void {
     }
 
     const expr = `${fnIdent}(${argsStr})`;
-    if (codegenContext.debugPass || isAsyncClean) {
+    if (passCtx.debugPass || isAsyncClean) {
       return asExpr ? `(await ${expr})` : `await ${expr}`;
     }
     return expr;
@@ -938,10 +956,11 @@ export function registerJsBlockGenerators(): void {
     for (let i = 0; i < (call.arguments_?.length ?? 0); i++) {
       args.push(generator.valueToCode(block, `ARG${i}`, Order.NONE) || 'null');
     }
-    return `${formatJsProcCall(rawName, fnIdent, args.join(', '), isShared, false)};\n`;
+    return `${formatJsProcCall(block.workspace, rawName, fnIdent, args.join(', '), isShared, false)};\n`;
   };
 
   javascriptGenerator.forBlock['procedures_callreturn'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const call = block as Blockly.Block & {
       getProcedureCall?: () => string;
       arguments_?: string[];
@@ -958,9 +977,9 @@ export function registerJsBlockGenerators(): void {
     for (let i = 0; i < (call.arguments_?.length ?? 0); i++) {
       args.push(generator.valueToCode(block, `ARG${i}`, Order.NONE) || 'null');
     }
-    const out = formatJsProcCall(rawName, fnIdent, args.join(', '), isShared, true);
+    const out = formatJsProcCall(block.workspace, rawName, fnIdent, args.join(', '), isShared, true);
     const needsAtomic =
-      codegenContext.debugPass || codegenContext.asyncFnNames.has(rawName);
+      passCtx.debugPass || passCtx.asyncFnNames.has(rawName);
     return [out, needsAtomic ? Order.ATOMIC : Order.FUNCTION_CALL];
   };
 
@@ -978,7 +997,7 @@ export function registerJsBlockGenerators(): void {
     const args = meta.params.map(
       (_p, idx) => generator.valueToCode(block, `ARG${idx}`, Order.NONE) || 'null',
     );
-    return formatJsProcCall(meta.fnName, fnIdent, args.join(', '), true, asExpr);
+    return formatJsProcCall(block.workspace, meta.fnName, fnIdent, args.join(', '), true, asExpr);
   };
 
   javascriptGenerator.forBlock['poly_call_shared_noreturn'] = (block, generator) => {
@@ -986,12 +1005,13 @@ export function registerJsBlockGenerators(): void {
   };
 
   javascriptGenerator.forBlock['poly_call_shared_return'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const meta = (
       block as Blockly.Block & { sharedFnMeta_?: { fnName: string } }
     ).sharedFnMeta_;
     const needsAtomic =
-      codegenContext.debugPass ||
-      Boolean(meta?.fnName && codegenContext.asyncFnNames.has(meta.fnName));
+      passCtx.debugPass ||
+      Boolean(meta?.fnName && passCtx.asyncFnNames.has(meta.fnName));
     return [
       emitJsSharedFnCall(block, generator, true),
       needsAtomic ? Order.ATOMIC : Order.FUNCTION_CALL,
@@ -1195,10 +1215,6 @@ export class JsBackendAdapter extends BaseScriptBackend<JsDebugMeta> {
 
   protected ensureGeneratorsRegistered(): void {
     registerJsBlockGenerators();
-  }
-
-  protected override beforePass(): void {
-    jsDeclaredLocalsByRoot = new Map<string, Set<string>>();
   }
 
   protected getGenerator(): BlocklyGeneratorLike {
@@ -1553,13 +1569,14 @@ export class JsBackendAdapter extends BaseScriptBackend<JsDebugMeta> {
       );
 
     javascriptGenerator.forBlock[b.type] = (block, generator) => {
+      const passCtx = getCodegenPassContext(block.workspace);
       hoistImports(generator, hatSpec.imports?.js);
-      const defKw = codegenContext.debugPass ? 'async function' : 'function';
+      const defKw = passCtx.debugPass ? 'async function' : 'function';
 
       if (hatSpec.mode === 'singleton') {
         const hoistedLocals = buildJsHoistedLocalsLine([block], 'BODY', '  ');
         const body = generator.statementToCode(block, 'BODY');
-        if (codegenContext.debugPass) {
+        if (passCtx.debugPass) {
           return `${defKw} ${hatSpec.eventName}(${paramsStr}) {\n${hoistedLocals}${body}}\n`;
         }
         return (
@@ -1572,8 +1589,8 @@ export class JsBackendAdapter extends BaseScriptBackend<JsDebugMeta> {
       }
 
       const dispatchKey = `${hatSpec.eventName}:${b.type}`;
-      if (codegenContext.emittedDispatchEvents.has(dispatchKey)) return '';
-      codegenContext.emittedDispatchEvents.add(dispatchKey);
+      if (passCtx.emittedDispatchEvents.has(dispatchKey)) return '';
+      passCtx.emittedDispatchEvents.add(dispatchKey);
 
       const matchingHats = block.workspace
         .getTopBlocks(true)
@@ -1591,7 +1608,7 @@ export class JsBackendAdapter extends BaseScriptBackend<JsDebugMeta> {
           const rawBody = generator.statementToCode(hatBlk, 'BODY');
           const headerComment = comment.trim() ? `${comment.trim()}\n` : '';
           const exportLine = `globalThis.${fnName} = ${fnName};\n`;
-          if (codegenContext.debugPass) {
+          if (passCtx.debugPass) {
             return `${defKw} ${fnName}(${branchParamsStr}) {\n${hoistedLocals}${rawBody}}\n${exportLine}`;
           }
           return (
@@ -1624,7 +1641,7 @@ export class JsBackendAdapter extends BaseScriptBackend<JsDebugMeta> {
           : '';
         const rawBody = generator.statementToCode(hatBlk, 'BODY');
         const indentedBody = rawBody.trim() ? indentLines(rawBody, '  ') : '';
-        if (codegenContext.debugPass) {
+        if (passCtx.debugPass) {
           branches.push(`  ${kw} (${cond}) {${comment}\n${indentedBody}`);
         } else {
           branches.push(

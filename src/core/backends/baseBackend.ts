@@ -17,13 +17,12 @@ import {
 } from '../extensions/templateRenderer';
 import type { ExtensionHatSpec } from '../extensions/types';
 import {
-  codegenContext,
   computeAsyncFunctionNames,
   formatSharedVarRef,
   isShadowedByEnclosingForLoop,
   isShadowedByProcedureParam,
   LOOP_SCOPED_FOR_TYPES,
-  resetCodegenPassContext,
+  withCodegenPassContext,
   type CodegenPassContextOptions,
 } from './codegenContext';
 import {
@@ -180,11 +179,6 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
     debugSource: string;
   };
 
-  /** Optional per-pass hook (e.g. resetting Lua's per-root `local` declaration tracker). */
-  protected beforePass(_debugPass: boolean): void {
-    // default no-op
-  }
-
   /** Optional body post-processor applied after merging prepended imports, body, and routers. */
   protected postProcessBody(
     body: string,
@@ -337,8 +331,7 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
       }
     }
 
-    try {
-      resetCodegenPassContext({ debugPass: false });
+    withCodegenPassContext(workspace, { debugPass: false }, () => {
       generator.init(workspace);
       for (const v of workspace.getVariableMap().getAllVariables()) {
         const id = v.getId();
@@ -359,9 +352,7 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
           ...(loopOnly ? { loopOnly: true } : {}),
         });
       }
-    } finally {
-      resetCodegenPassContext({ debugPass: false });
-    }
+    });
 
     return {
       sharedModuleName: sharedInfo.moduleName,
@@ -416,14 +407,17 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
       let rawClean = '';
       let usedSharedClean = false;
       try {
-        this.beforePass(false);
         generator.STATEMENT_PREFIX = `${SENTINEL_START_PREFIX}%1__\n`;
         generator.STATEMENT_SUFFIX = `${SENTINEL_END_PREFIX}%1__\n`;
-        resetCodegenPassContext(this.buildPassContextOptions(false, analysis));
-        rawClean = generator.workspaceToCode(workspace);
-        usedSharedClean = codegenContext.usedSharedModule;
+        withCodegenPassContext(
+          workspace,
+          this.buildPassContextOptions(false, analysis),
+          (passCtx) => {
+            rawClean = generator.workspaceToCode(workspace);
+            usedSharedClean = passCtx.usedSharedModule;
+          },
+        );
       } finally {
-        resetCodegenPassContext({ debugPass: false });
         generator.STATEMENT_PREFIX = prevPrefix;
         generator.STATEMENT_SUFFIX = prevSuffix;
       }
@@ -485,14 +479,17 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
       let debugBody = '';
       let usedSharedDebug = false;
       try {
-        this.beforePass(true);
-        resetCodegenPassContext(this.buildPassContextOptions(true, analysis));
         generator.STATEMENT_PREFIX = debugPrep.statementPrefix;
         generator.STATEMENT_SUFFIX = null;
-        debugBody = generator.workspaceToCode(workspace);
-        usedSharedDebug = codegenContext.usedSharedModule;
+        withCodegenPassContext(
+          workspace,
+          this.buildPassContextOptions(true, analysis),
+          (passCtx) => {
+            debugBody = generator.workspaceToCode(workspace);
+            usedSharedDebug = passCtx.usedSharedModule;
+          },
+        );
       } finally {
-        resetCodegenPassContext({ debugPass: false });
         generator.STATEMENT_PREFIX = prevPrefix;
         generator.STATEMENT_SUFFIX = prevSuffix;
       }
@@ -643,80 +640,89 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
       const sharedFnIdent = resolveSharedFnIdent(input.name);
 
       try {
-        resetCodegenPassContext({ debugPass: false, compilingSharedModule: true });
-        generator.init(ws);
-        for (const v of ws.getVariableMap().getAllVariables()) {
-          const ident = generator.getVariableName(v.getId());
-          const attr = input.sharedAttrByName.get(v.getName());
-          if (attr) {
-            sharedVarIdToAttr.set(v.getId(), attr);
-            sharedVarIdents.add(ident);
-            snapEntries.push({ label: v.getName(), attr });
-          }
-        }
-        blocklyProcIdent = generator.getProcedureName(input.name);
-        generator.finish('');
+        withCodegenPassContext(
+          ws,
+          { debugPass: false, compilingSharedModule: true },
+          () => {
+            generator.init(ws);
+            for (const v of ws.getVariableMap().getAllVariables()) {
+              const ident = generator.getVariableName(v.getId());
+              const attr = input.sharedAttrByName.get(v.getName());
+              if (attr) {
+                sharedVarIdToAttr.set(v.getId(), attr);
+                sharedVarIdents.add(ident);
+                snapEntries.push({ label: v.getName(), attr });
+              }
+            }
+            blocklyProcIdent = generator.getProcedureName(input.name);
+            generator.finish('');
+          },
+        );
 
         const asyncNames = this.dialect.explicitAsyncCoroutine
           ? computeAsyncFunctionNames(ws, input.allAsyncSharedFnNames)
           : new Set<string>();
 
         // Clean shared procedure pass
-        this.beforePass(false);
-        resetCodegenPassContext({
-          debugPass: false,
-          compilingSharedModule: true,
-          sharedModuleName: input.moduleName,
-          sharedVarIdToAttr,
-          sharedVarIdents,
-          asyncFnNames: asyncNames,
-        });
         generator.STATEMENT_PREFIX = null;
         generator.STATEMENT_SUFFIX = null;
-        generator.init(ws);
-        generator.blockToCode(topBlock);
-        const defs = (
-          generator as unknown as { definitions_: Record<string, string> }
-        ).definitions_;
-        imports = Object.entries(defs)
-          .filter(
-            ([k]) =>
-              !k.startsWith('%') &&
-              k !== 'variables' &&
-              k !== 'import_poly_shared',
-          )
-          .map(([, v]) => v.trim())
-          .filter(Boolean);
-        cleanFnCode = (defs[`%${blocklyProcIdent}`] ?? '').trim();
-        generator.finish('');
+        withCodegenPassContext(
+          ws,
+          {
+            debugPass: false,
+            compilingSharedModule: true,
+            sharedModuleName: input.moduleName,
+            sharedVarIdToAttr,
+            sharedVarIdents,
+            asyncFnNames: asyncNames,
+          },
+          () => {
+            generator.init(ws);
+            generator.blockToCode(topBlock);
+            const defs = (
+              generator as unknown as { definitions_: Record<string, string> }
+            ).definitions_;
+            imports = Object.entries(defs)
+              .filter(
+                ([k]) =>
+                  !k.startsWith('%') &&
+                  k !== 'variables' &&
+                  k !== 'import_poly_shared',
+              )
+              .map(([, v]) => v.trim())
+              .filter(Boolean);
+            cleanFnCode = (defs[`%${blocklyProcIdent}`] ?? '').trim();
+            generator.finish('');
+          },
+        );
 
         // Debug shared procedure pass
-        this.beforePass(true);
-        resetCodegenPassContext({
-          debugPass: true,
-          compilingSharedModule: true,
-          sharedModuleName: input.moduleName,
-          sharedVarIdToAttr,
-          sharedVarIdents,
-          asyncFnNames: asyncNames,
-        });
         generator.STATEMENT_PREFIX = this.getSharedProcDebugStatementPrefix(
           input,
           snapEntries,
         );
         generator.STATEMENT_SUFFIX = null;
-        generator.init(ws);
-        generator.blockToCode(topBlock);
-        const debugDefs = (
-          generator as unknown as { definitions_: Record<string, string> }
-        ).definitions_;
-        debugFnCode = (debugDefs[`%${blocklyProcIdent}`] ?? cleanFnCode).trim();
-        generator.finish('');
+        withCodegenPassContext(
+          ws,
+          {
+            debugPass: true,
+            compilingSharedModule: true,
+            sharedModuleName: input.moduleName,
+            sharedVarIdToAttr,
+            sharedVarIdents,
+            asyncFnNames: asyncNames,
+          },
+          () => {
+            generator.init(ws);
+            generator.blockToCode(topBlock);
+            const debugDefs = (
+              generator as unknown as { definitions_: Record<string, string> }
+            ).definitions_;
+            debugFnCode = (debugDefs[`%${blocklyProcIdent}`] ?? cleanFnCode).trim();
+            generator.finish('');
+          },
+        );
       } finally {
-        resetCodegenPassContext({
-          debugPass: false,
-          compilingSharedModule: false,
-        });
         generator.STATEMENT_PREFIX = prevPrefix;
         generator.STATEMENT_SUFFIX = prevSuffix;
       }

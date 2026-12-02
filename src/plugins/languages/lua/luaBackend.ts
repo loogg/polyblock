@@ -1,5 +1,9 @@
 import * as Blockly from 'blockly';
-import { luaGenerator, Order } from 'blockly/lua';
+import {
+  LuaGenerator,
+  luaGenerator as builtinLuaGenerator,
+  Order,
+} from 'blockly/lua';
 import type { VariableInitialValue } from '../../../types/project';
 import { getActiveHandleSharedFunctions } from '../../../core/blocks/workspaceContextBridge';
 import {
@@ -15,9 +19,9 @@ import {
   type WorkspacePassAnalysis,
 } from '../../../core/backends/baseBackend';
 import {
-  codegenContext,
   collectNestedPolyLocalIdents,
   formatSharedVarRef,
+  getCodegenPassContext,
   isShadowedByEnclosingForLoop,
   isShadowedByProcedureParam,
   LOOP_SCOPED_FOR_TYPES,
@@ -268,8 +272,15 @@ export const LUA_DIALECT = {
   },
 } as const satisfies LanguageDialect<'lua'>;
 
+class PolyLuaGenerator extends LuaGenerator {
+  constructor() {
+    super();
+    Object.assign(this.forBlock, builtinLuaGenerator.forBlock);
+  }
+}
+
+const luaGenerator = new PolyLuaGenerator();
 let luaGeneratorsRegistered = false;
-let luaDeclaredLocalsByRoot = new Map<string, Set<string>>();
 
 function getLuaScopeRootId(block: Blockly.Block): string {
   return block.getRootBlock().id;
@@ -340,9 +351,10 @@ export function registerLuaBlockGenerators(): void {
   };
 
   luaGenerator.forBlock['poly_on_start'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const hoistedLocals = buildLuaHoistedLocalsLine([block], 'BODY', '  ');
     const body = generator.statementToCode(block, 'BODY');
-    if (codegenContext.debugPass) {
+    if (passCtx.debugPass) {
       return `function on_start()\n${hoistedLocals}${body}end\n`;
     }
     return (
@@ -385,9 +397,10 @@ export function registerLuaBlockGenerators(): void {
   };
 
   luaGenerator.forBlock['poly_repeat_times'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const times = generator.valueToCode(block, 'TIMES', Order.NONE) || '0';
     let branch = generator.statementToCode(block, 'DO');
-    if (codegenContext.debugPass && !branch.trim()) {
+    if (passCtx.debugPass && !branch.trim()) {
       branch = '  __poly_yield_check()\n';
     }
     if (loopNeedsLuaContinueLabel(block)) {
@@ -397,12 +410,13 @@ export function registerLuaBlockGenerators(): void {
   };
 
   luaGenerator.forBlock['poly_for_range'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const variableName = generator.getVariableName(block.getFieldValue('VAR'));
     const from = generator.valueToCode(block, 'FROM', Order.NONE) || '1';
     const to = generator.valueToCode(block, 'TO', Order.NONE) || '1';
     const by = generator.valueToCode(block, 'BY', Order.NONE) || '1';
     let branch = generator.statementToCode(block, 'DO');
-    if (codegenContext.debugPass && !branch.trim()) {
+    if (passCtx.debugPass && !branch.trim()) {
       branch = '  __poly_yield_check()\n';
     }
     if (loopNeedsLuaContinueLabel(block)) {
@@ -423,7 +437,7 @@ export function registerLuaBlockGenerators(): void {
     luaGenerator.forBlock['controls_whileUntil'] = (block, generator) => {
       const code = origWhileUntil(block, generator);
       if (
-        codegenContext.debugPass &&
+        getCodegenPassContext(block.workspace).debugPass &&
         typeof code === 'string' &&
         !block.getInputTargetBlock('DO')
       ) {
@@ -445,17 +459,18 @@ export function registerLuaBlockGenerators(): void {
   };
 
   luaGenerator.forBlock['poly_local_set'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const rawName = String(block.getFieldValue('NAME') || 'tmp');
     const ident = sanitizeLocalIdent(rawName);
     const val = generator.valueToCode(block, 'VALUE', Order.NONE) || 'nil';
     const rootId = getLuaScopeRootId(block);
-    if (codegenContext.hoistedLocalsByRoot.get(rootId)?.has(ident)) {
+    if (passCtx.hoistedLocalsByRoot.get(rootId)?.has(ident)) {
       return `${ident} = ${val}\n`;
     }
-    let declared = luaDeclaredLocalsByRoot.get(rootId);
+    let declared = passCtx.declaredLocalsByRoot.get(rootId);
     if (!declared) {
       declared = new Set<string>();
-      luaDeclaredLocalsByRoot.set(rootId, declared);
+      passCtx.declaredLocalsByRoot.set(rootId, declared);
     }
     if (!declared.has(ident)) {
       declared.add(ident);
@@ -578,12 +593,13 @@ export function registerLuaBlockGenerators(): void {
     const wrapLuaDef =
       (orig: typeof origLuaDefReturn) =>
       (block: Blockly.Block, generator: typeof luaGenerator) => {
+        const passCtx = getCodegenPassContext(block.workspace);
         const rawName = String(block.getFieldValue('NAME') || '').trim();
         const sharedFnSet = new Set(
           getActiveHandleSharedFunctions(block.workspace) ?? [],
         );
         const isSharedFn = sharedFnSet.has(rawName);
-        if (isSharedFn && !codegenContext.compilingSharedModule) {
+        if (isSharedFn && !passCtx.compilingSharedModule) {
           // Cross-file shared function is emitted centrally inside `shared.lua`
           return null;
         }
@@ -603,8 +619,8 @@ export function registerLuaBlockGenerators(): void {
               `$1$2${hoistedLocals}`,
             );
           }
-          if (isSharedFn && codegenContext.compilingSharedModule) {
-            const modName = codegenContext.sharedModuleName || 'shared';
+          if (isSharedFn && passCtx.compilingSharedModule) {
+            const modName = passCtx.sharedModuleName || 'shared';
             const sharedFnIdent = resolveSharedFnIdent(rawName);
             nextCode = nextCode.replace(
               /(^|\n)function\s+[A-Za-z0-9_]+\s*\(/,
@@ -625,6 +641,7 @@ export function registerLuaBlockGenerators(): void {
 
   if (origLuaCallNoReturn) {
     luaGenerator.forBlock['procedures_callnoreturn'] = (block, generator) => {
+      const passCtx = getCodegenPassContext(block.workspace);
       const out = origLuaCallNoReturn(block, generator);
       const call = block as Blockly.Block & { getProcedureCall?: () => string };
       const rawName = call.getProcedureCall?.()?.trim() ?? '';
@@ -632,10 +649,10 @@ export function registerLuaBlockGenerators(): void {
         getActiveHandleSharedFunctions(block.workspace) ?? [],
       );
       if (rawName && sharedFnSet.has(rawName) && typeof out === 'string') {
-        const modName = codegenContext.sharedModuleName || 'shared';
+        const modName = passCtx.sharedModuleName || 'shared';
         const sharedFnIdent = resolveSharedFnIdent(rawName);
-        if (!codegenContext.compilingSharedModule) {
-          codegenContext.usedSharedModule = true;
+        if (!passCtx.compilingSharedModule) {
+          passCtx.usedSharedModule = true;
         }
         const trimmed = out.trimStart();
         const parenIdx = trimmed.indexOf('(');
@@ -648,6 +665,7 @@ export function registerLuaBlockGenerators(): void {
 
   if (origLuaCallReturn) {
     luaGenerator.forBlock['procedures_callreturn'] = (block, generator) => {
+      const passCtx = getCodegenPassContext(block.workspace);
       const out = origLuaCallReturn(block, generator);
       const call = block as Blockly.Block & { getProcedureCall?: () => string };
       const rawName = call.getProcedureCall?.()?.trim() ?? '';
@@ -655,10 +673,10 @@ export function registerLuaBlockGenerators(): void {
         getActiveHandleSharedFunctions(block.workspace) ?? [],
       );
       if (rawName && sharedFnSet.has(rawName) && Array.isArray(out)) {
-        const modName = codegenContext.sharedModuleName || 'shared';
+        const modName = passCtx.sharedModuleName || 'shared';
         const sharedFnIdent = resolveSharedFnIdent(rawName);
-        if (!codegenContext.compilingSharedModule) {
-          codegenContext.usedSharedModule = true;
+        if (!passCtx.compilingSharedModule) {
+          passCtx.usedSharedModule = true;
         }
         const parenIdx = out[0].indexOf('(');
         const argsSuffix = parenIdx >= 0 ? out[0].slice(parenIdx) : '()';
@@ -672,14 +690,15 @@ export function registerLuaBlockGenerators(): void {
     block: Blockly.Block,
     generator: typeof luaGenerator,
   ): string => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const meta = (
       block as Blockly.Block & {
         sharedFnMeta_?: { scriptName: string; fnName: string; params: string[] };
       }
     ).sharedFnMeta_ ?? { scriptName: 'shared', fnName: 'my_func', params: [] };
-    const modName = codegenContext.sharedModuleName || 'shared';
-    if (!codegenContext.compilingSharedModule) {
-      codegenContext.usedSharedModule = true;
+    const modName = passCtx.sharedModuleName || 'shared';
+    if (!passCtx.compilingSharedModule) {
+      passCtx.usedSharedModule = true;
     }
     const fnIdent = resolveSharedFnIdent(meta.fnName);
     const args = meta.params.map(
@@ -954,10 +973,6 @@ export class LuaBackendAdapter extends BaseScriptBackend<LuaDebugMeta> {
     return luaGenerator;
   }
 
-  protected override beforePass(): void {
-    luaDeclaredLocalsByRoot = new Map();
-  }
-
   protected formatFileHeader(eventDriven: boolean): string {
     return eventDriven
       ? `-- 由 PolyBlock 自动生成 (Target: Lua 5.4 · Event-Driven ABI)\n`
@@ -1136,12 +1151,13 @@ export class LuaBackendAdapter extends BaseScriptBackend<LuaDebugMeta> {
       );
 
     luaGenerator.forBlock[b.type] = (block, generator) => {
+      const passCtx = getCodegenPassContext(block.workspace);
       hoistImports(generator, hatSpec.imports?.lua);
 
       if (hatSpec.mode === 'singleton') {
         const hoistedLocals = buildLuaHoistedLocalsLine([block], 'BODY', '  ');
         const body = generator.statementToCode(block, 'BODY');
-        if (codegenContext.debugPass) {
+        if (passCtx.debugPass) {
           return `function ${hatSpec.eventName}(${paramsStr})\n${hoistedLocals}${body}end\n`;
         }
         return (
@@ -1154,8 +1170,8 @@ export class LuaBackendAdapter extends BaseScriptBackend<LuaDebugMeta> {
       }
 
       const dispatchKey = `${hatSpec.eventName}:${b.type}`;
-      if (codegenContext.emittedDispatchEvents.has(dispatchKey)) return '';
-      codegenContext.emittedDispatchEvents.add(dispatchKey);
+      if (passCtx.emittedDispatchEvents.has(dispatchKey)) return '';
+      passCtx.emittedDispatchEvents.add(dispatchKey);
 
       const matchingHats = block.workspace
         .getTopBlocks(true)
@@ -1172,7 +1188,7 @@ export class LuaBackendAdapter extends BaseScriptBackend<LuaDebugMeta> {
           const hoistedLocals = buildLuaHoistedLocalsLine([hatBlk], 'BODY', '  ');
           const rawBody = generator.statementToCode(hatBlk, 'BODY');
           const headerComment = comment.trim() ? `${comment.trim()}\n` : '';
-          if (codegenContext.debugPass) {
+          if (passCtx.debugPass) {
             return `function ${fnName}(${branchParamsStr})\n${hoistedLocals}${rawBody}end\n`;
           }
           return (
@@ -1200,7 +1216,7 @@ export class LuaBackendAdapter extends BaseScriptBackend<LuaDebugMeta> {
           : '';
         const rawBody = generator.statementToCode(hatBlk, 'BODY');
         const indentedBody = indentLines(rawBody, '  ');
-        if (codegenContext.debugPass) {
+        if (passCtx.debugPass) {
           branches.push(`  ${kw} ${cond} then${comment}\n${indentedBody}`);
         } else {
           branches.push(

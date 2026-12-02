@@ -29,6 +29,7 @@ import {
 } from '../core/blocks/catalog';
 import { ChannelIdFieldDropdown } from '../core/blocks/channelField';
 import {
+  reconcileSharedCallBlocks,
   registerPolyBlocks,
   ScriptNameFieldDropdown,
 } from '../core/blocks/definitions';
@@ -703,6 +704,7 @@ export const BlocklyWorkbench = forwardRef<
       Blockly.Events.disable();
       try {
         Blockly.serialization.workspaces.load(initialDataRef.current, ws);
+        reconcileSharedCallBlocks(ws);
         declutterIfOverlapping(ws);
       } finally {
         Blockly.Events.enable();
@@ -904,7 +906,7 @@ export const BlocklyWorkbench = forwardRef<
     refreshFlyout(activeCatRef.current, searchQueryRef.current);
   }, [channelPoolConfigs, refreshFlyout]);
 
-  // Refresh sibling-script dropdowns whenever handle scripts change
+  // Refresh sibling-script dropdowns & reconcile cross-file shared function call slots
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
@@ -917,7 +919,29 @@ export const BlocklyWorkbench = forwardRef<
         }
       }
     }
-  }, [compileContext.handleScripts]);
+    const reconciled = reconcileSharedCallBlocks(ws);
+    if (reconciled) {
+      onChangeRef.current(ws, true);
+    }
+  }, [compileContext.handleScripts, compileContext.sharedFunctions]);
+
+  // Repaint `ScopedFieldVariable` (`shared.` badges) live whenever handle shared variable set changes
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    for (const blk of ws.getAllBlocks(false)) {
+      for (const input of blk.inputList) {
+        for (const field of input.fieldRow) {
+          if (field instanceof Blockly.FieldVariable) {
+            field.forceRerender();
+          }
+        }
+      }
+    }
+    if (activeCatRef.current === 'variables') {
+      refreshFlyout('variables', searchQueryRef.current);
+    }
+  }, [compileContext.sharedVariables, refreshFlyout]);
 
   // Sync category, search query, enabled capabilities, or extension categories to flyout
   useEffect(() => {
@@ -981,6 +1005,7 @@ export const BlocklyWorkbench = forwardRef<
         try {
           ws.clear();
           Blockly.serialization.workspaces.load(state, ws);
+          reconcileSharedCallBlocks(ws);
           declutterIfOverlapping(ws);
           if (readOnlyLockedRef.current) {
             applyWorkspaceReadOnlyLock(ws, true);

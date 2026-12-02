@@ -33,7 +33,7 @@
 
 以下事项仅在引入新目标语言或模块继续增长时按需推进，不阻塞核心业务闭环：
 
-- **多句柄 Runner 能力区分**：完善 `RunnerManager` 对单实例外部 Runner 与多句柄工厂的能力区分。（`workspaceContextBridge` 已升级为按 `Blockly.Workspace` 实例隔离的 `WeakMap` 并消除渲染期全局写入；`TargetProfile.maxHandles` 句柄上限校验与未安装语言插件导入动态拦截均已全链路接入。）
+- **多句柄 Runner 能力区分**：完善 `RunnerManager` 对单实例外部 Runner 与多句柄工厂的能力区分。（`workspaceContextBridge` / `CodegenPassContext` / UI 右键菜单均已升级为按 `Blockly.Workspace` 实例隔离的可重入 `WeakMap`；自定义字段、循环校验扩展、生成器子类与 `PolyMetricsManager` 均已全面切换至 Blockly 官方钩子；画布 `shared.` 变量角标、局部临时变量作用域下拉、跨文件公共函数形参自动对账、`TargetProfile.maxHandles` 上限提示及未安装语言插件导入动态拦截均已全链路闭环。）
 - **前端 3 大 Hook 解耦与超千行模块拆瘦**：
   - `useProjectStore` / `useExecutionController` / `useExtensionActions` 的双向回调可升级为轻量 Context 或事件总线；
   - 按需垂直拆分 [`useProjectStore.ts`](../../src/hooks/useProjectStore.ts)（~1,430 行）、[`extensions/registry.ts`](../../src/core/extensions/registry.ts)（~1,440 行）与 [`BlocklyWorkbench.tsx`](../../src/components/BlocklyWorkbench.tsx)（~1,240 行）。

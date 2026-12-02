@@ -1,10 +1,10 @@
 import type * as Blockly from 'blockly';
+import { resolveRootWorkspace } from '../blocks/workspaceContextBridge';
 import { sanitizeLocalIdent } from './scopeAnalysis';
 
 /**
- * Shared language-agnostic transient codegen pass context read by core generators
- * and declarative `.polyext.json` hat/statement generators during Pass 1 (clean export)
- * and Pass 2 (instrumented async sandbox debug).
+ * Shared language-agnostic transient codegen pass context bound per `Blockly.Workspace`
+ * via a re-entrant `WeakMap` during Pass 1 (clean export) and Pass 2 (instrumented async sandbox debug).
  */
 export interface CodegenPassContext {
   debugPass: boolean;
@@ -29,6 +29,8 @@ export interface CodegenPassContext {
   usedSharedModule: boolean;
   /** Per-root-block `poly_local_set` idents hoisted to function top (when first assigned in nested branches/loops). */
   hoistedLocalsByRoot: Map<string, Set<string>>;
+  /** Per-root-block `poly_local_set` idents already declared inline in this pass (replaces module-level Maps). */
+  declaredLocalsByRoot: Map<string, Set<string>>;
 }
 
 export interface CodegenPassContextOptions {
@@ -43,35 +45,70 @@ export interface CodegenPassContextOptions {
   asyncFnNames?: Set<string>;
 }
 
-export const codegenContext: CodegenPassContext = {
-  debugPass: false,
-  compilingSharedModule: false,
-  emittedDispatchEvents: new Set<string>(),
-  sharedModuleName: '',
-  sharedVarIdToAttr: new Map<string, string>(),
-  sharedVarIdents: new Set<string>(),
-  globalVarIdents: [],
-  usedVarIdents: null,
-  loopOnlyVarIdents: new Set<string>(),
-  asyncFnNames: new Set<string>(),
-  usedSharedModule: false,
-  hoistedLocalsByRoot: new Map<string, Set<string>>(),
-};
+export function createCodegenPassContext(
+  opts: CodegenPassContextOptions,
+): CodegenPassContext {
+  return {
+    debugPass: opts.debugPass,
+    compilingSharedModule: Boolean(opts.compilingSharedModule),
+    emittedDispatchEvents: new Set<string>(),
+    sharedModuleName: opts.sharedModuleName ?? '',
+    sharedVarIdToAttr: new Map(opts.sharedVarIdToAttr ?? []),
+    sharedVarIdents: new Set(opts.sharedVarIdents ?? []),
+    globalVarIdents: [...(opts.globalVarIdents ?? [])],
+    usedVarIdents:
+      opts.usedVarIdents !== undefined
+        ? opts.usedVarIdents
+          ? new Set(opts.usedVarIdents)
+          : null
+        : null,
+    loopOnlyVarIdents: new Set(opts.loopOnlyVarIdents ?? []),
+    asyncFnNames: new Set(opts.asyncFnNames ?? []),
+    usedSharedModule: false,
+    hoistedLocalsByRoot: new Map<string, Set<string>>(),
+    declaredLocalsByRoot: new Map<string, Set<string>>(),
+  };
+}
 
-export function resetCodegenPassContext(opts: CodegenPassContextOptions): void {
-  codegenContext.debugPass = opts.debugPass;
-  codegenContext.compilingSharedModule = Boolean(opts.compilingSharedModule);
-  codegenContext.emittedDispatchEvents = new Set<string>();
-  codegenContext.sharedModuleName = opts.sharedModuleName ?? '';
-  codegenContext.sharedVarIdToAttr = new Map(opts.sharedVarIdToAttr ?? []);
-  codegenContext.sharedVarIdents = new Set(opts.sharedVarIdents ?? []);
-  codegenContext.globalVarIdents = opts.globalVarIdents ?? [];
-  codegenContext.usedVarIdents =
-    opts.usedVarIdents !== undefined ? opts.usedVarIdents : null;
-  codegenContext.loopOnlyVarIdents = new Set(opts.loopOnlyVarIdents ?? []);
-  codegenContext.asyncFnNames = new Set(opts.asyncFnNames ?? []);
-  codegenContext.usedSharedModule = false;
-  codegenContext.hoistedLocalsByRoot = new Map<string, Set<string>>();
+/**
+ * Re-entrant per-workspace codegen pass context store (`WeakMap` auto-GCs disposed workspaces
+ * and guarantees nested or concurrent multi-workspace compilations never clobber each other).
+ */
+const workspaceCodegenContexts = new WeakMap<
+  Blockly.Workspace,
+  CodegenPassContext
+>();
+
+export function getCodegenPassContext(
+  workspace?: Blockly.Workspace | null,
+): CodegenPassContext {
+  const root = resolveRootWorkspace(workspace);
+  if (root) {
+    const found = workspaceCodegenContexts.get(root);
+    if (found) return found;
+  }
+  return createCodegenPassContext({ debugPass: false });
+}
+
+export function withCodegenPassContext<T>(
+  workspace: Blockly.Workspace,
+  opts: CodegenPassContextOptions,
+  fn: (ctx: CodegenPassContext) => T,
+): T {
+  const root = resolveRootWorkspace(workspace) ?? workspace;
+  const hadPrev = workspaceCodegenContexts.has(root);
+  const prev = workspaceCodegenContexts.get(root);
+  const ctx = createCodegenPassContext(opts);
+  workspaceCodegenContexts.set(root, ctx);
+  try {
+    return fn(ctx);
+  } finally {
+    if (hadPrev && prev) {
+      workspaceCodegenContexts.set(root, prev);
+    } else {
+      workspaceCodegenContexts.delete(root);
+    }
+  }
 }
 
 /**
@@ -122,10 +159,11 @@ export function collectNestedPolyLocalIdents(
 
     if (needsHoist.size > 0) {
       if (recordHoistedMap) {
-        let rootSet = codegenContext.hoistedLocalsByRoot.get(root.id);
+        const ctx = getCodegenPassContext(root.workspace);
+        let rootSet = ctx.hoistedLocalsByRoot.get(root.id);
         if (!rootSet) {
           rootSet = new Set<string>();
-          codegenContext.hoistedLocalsByRoot.set(root.id, rootSet);
+          ctx.hoistedLocalsByRoot.set(root.id, rootSet);
         }
         for (const ident of needsHoist) rootSet.add(ident);
       }
@@ -211,10 +249,9 @@ export function formatSharedVarRef(
   block?: Blockly.Block,
   opts?: { bareAttrInSharedModule?: boolean; loopScopedForVars?: boolean },
 ): string {
-  const sharedMod = codegenContext.sharedModuleName;
-  const sharedAttr = sharedMod
-    ? codegenContext.sharedVarIdToAttr.get(varId)
-    : undefined;
+  const ctx = getCodegenPassContext(block?.workspace);
+  const sharedMod = ctx.sharedModuleName;
+  const sharedAttr = sharedMod ? ctx.sharedVarIdToAttr.get(varId) : undefined;
   const shadowedByLoop =
     Boolean(opts?.loopScopedForVars) && isShadowedByEnclosingForLoop(varId, block);
   if (
@@ -223,12 +260,12 @@ export function formatSharedVarRef(
     !shadowedByLoop &&
     !isShadowedByProcedureParam(varId, block)
   ) {
-    if (codegenContext.compilingSharedModule) {
+    if (ctx.compilingSharedModule) {
       return opts?.bareAttrInSharedModule
         ? sharedAttr
         : `${sharedMod}.${sharedAttr}`;
     }
-    codegenContext.usedSharedModule = true;
+    ctx.usedSharedModule = true;
     return `${sharedMod}.${sharedAttr}`;
   }
   return generator.getVariableName(varId);

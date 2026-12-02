@@ -23,6 +23,7 @@ import {
   patchWorkspaceContext,
   type ChannelAliasPromptRequest,
 } from '../core/blocks/workspaceContextBridge';
+import { renameSharedCallBlocksInWorkspace } from '../core/blocks/definitions';
 import { buildScriptCompileContext } from '../core/compiler/handleBuilder';
 import {
   buildProjectTargetBundle,
@@ -41,6 +42,7 @@ import {
   collectAllVariableNamesInHandle,
   collectHandleSharedVariableNames,
   collectScriptVariableNames,
+  renameSharedFunctionCallsInHandle,
   syncHandleVariablesIntoWorkspaceJson,
   type HandleVariableMutation,
   type VariableScopeKind,
@@ -503,15 +505,28 @@ export function useProjectStore({
 
       setStore((prev) =>
         updateProjectById(prev, projId, (proj) =>
-          updateHandleById(proj, hdlId, (hdl) => ({
-            ...hdl,
-            sharedFunctions: nextFns,
-            updatedAt: now,
-          })),
+          updateHandleById(proj, hdlId, (hdl) => {
+            const renamedHdl =
+              mutation.kind === 'rename'
+                ? renameSharedFunctionCallsInHandle(
+                    hdl,
+                    mutation.oldName,
+                    mutation.newName,
+                  )
+                : hdl;
+            return {
+              ...renamedHdl,
+              sharedFunctions: nextFns,
+              updatedAt: now,
+            };
+          }),
         ),
       );
       const ws = workbenchRef.current?.getWorkspace();
       if (ws) {
+        if (mutation.kind === 'rename') {
+          renameSharedCallBlocksInWorkspace(ws, mutation.oldName, mutation.newName);
+        }
         patchWorkspaceContext(ws, { sharedFunctions: nextFns });
         regenerateFromWorkspace(ws, languageRef.current);
       }

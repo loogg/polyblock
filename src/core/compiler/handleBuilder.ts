@@ -18,6 +18,7 @@ import {
   bindWorkspaceContext,
   type CompileContext,
 } from '../blocks/workspaceContextBridge';
+import { reconcileSharedCallBlocks } from '../blocks/definitions';
 import {
   resolveProjectModules,
   type ModuleResolutionResult,
@@ -122,6 +123,7 @@ export function compileScriptHeadless(
       bindWorkspaceContext(ws, context);
     }
     Blockly.serialization.workspaces.load(workspaceJson, ws);
+    reconcileSharedCallBlocks(ws);
     const res = backendRegistry.get(language).generate(ws, context);
     return {
       code: res.code,

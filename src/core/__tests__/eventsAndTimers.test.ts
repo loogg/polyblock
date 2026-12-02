@@ -1,9 +1,19 @@
 import * as Blockly from 'blockly';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildHandleScriptsMeta } from '../backends/eventMode';
 import { buildHandleSharedModule } from '../backends/sharedModule';
 import { backendRegistry } from '../backends/registry';
-import { registerPolyBlocks } from '../blocks/definitions';
+import {
+  reconcileSharedCallBlocks,
+  registerPolyBlocks,
+  renameSharedCallBlocksInWorkspace,
+} from '../blocks/definitions';
+import {
+  LocalVarFieldDropdown,
+  NEW_LOCAL_VAR_SENTINEL,
+  ScopedFieldVariable,
+} from '../blocks/scopedFields';
+import { renameSharedFunctionCallsInHandle } from '../projects/handleVariables';
 import {
   bindWorkspaceContext,
   getActiveChannelPoolConfig,
@@ -1594,6 +1604,235 @@ describe('Phase 5 & 6: Event-Driven ABI, Local Scoped Vars, Scope Tree & Multi-C
     } finally {
       wsA.dispose();
       wsB.dispose();
+    }
+  });
+
+  it('upgrades variables & local variables via official fieldRegistry (ScopedFieldVariable + LocalVarFieldDropdown) and auto-reconciles cross-file shared function call signatures', () => {
+    const ws = new Blockly.Workspace();
+    try {
+      bindWorkspaceContext(ws, {
+        sharedVariables: ['led_on'],
+        sharedFunctions: ['calc'],
+        handleScripts: [
+          {
+            id: 'scr_main',
+            name: 'main',
+            isEntry: true,
+            declaredEvents: ['on_start'],
+            requiredScripts: [],
+          },
+          {
+            id: 'scr_utils',
+            name: 'utils',
+            isEntry: false,
+            declaredEvents: [],
+            requiredScripts: [],
+            declaredFunctions: [
+              {
+                name: 'calc',
+                params: ['a', 'b'],
+                hasReturn: true,
+                scriptId: 'scr_utils',
+                scriptName: 'utils',
+              },
+            ],
+          },
+        ],
+        currentScriptId: 'scr_main',
+      });
+
+      Blockly.serialization.workspaces.load(
+        {
+          blocks: {
+            languageVersion: 0,
+            blocks: [
+              {
+                type: 'poly_on_start',
+                id: 'st_scope',
+                inputs: {
+                  BODY: {
+                    block: {
+                      type: 'variables_set',
+                      id: 'set_sh',
+                      fields: { VAR: { id: 'v_led' } },
+                      inputs: {
+                        VALUE: { block: { type: 'logic_boolean', id: 'b1', fields: { BOOL: 'TRUE' } } },
+                      },
+                      next: {
+                        block: {
+                          type: 'variables_set',
+                          id: 'set_file',
+                          fields: { VAR: { id: 'v_cnt' } },
+                          inputs: {
+                            VALUE: {
+                              block: {
+                                type: 'poly_call_shared_return',
+                                id: 'call_sh',
+                                // Outdated 1-arg snapshot; utils.calc now takes ['a', 'b']!
+                                extraState: {
+                                  scriptName: 'old_utils',
+                                  fnName: 'calc',
+                                  params: ['a'],
+                                },
+                                inputs: {
+                                  ARG0: { block: { type: 'math_number', id: 'n7', fields: { NUM: 7 } } },
+                                },
+                              },
+                            },
+                          },
+                          next: {
+                            block: {
+                              type: 'poly_local_set',
+                              id: 'loc1',
+                              fields: { NAME: 'cur_temp' },
+                              inputs: {
+                                VALUE: { block: { type: 'math_number', id: 'n25', fields: { NUM: 25 } } },
+                              },
+                              next: {
+                                block: {
+                                  type: 'poly_local_set',
+                                  id: 'loc2',
+                                  fields: { NAME: 'delta' },
+                                  inputs: {
+                                    VALUE: {
+                                      block: {
+                                        type: 'poly_local_get',
+                                        id: 'loc_get',
+                                        fields: { NAME: 'cur_temp' },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                type: 'procedures_defnoreturn',
+                id: 'fn_shadow',
+                fields: { NAME: 'shadow_fn' },
+                extraState: { params: [{ name: 'led_on', id: 'v_led' }] },
+                inputs: {
+                  STACK: {
+                    block: {
+                      type: 'poly_print',
+                      id: 'p_sh',
+                      inputs: {
+                        VALUE: {
+                          block: {
+                            type: 'variables_get',
+                            id: 'get_shadowed',
+                            fields: { VAR: { id: 'v_led' } },
+                          },
+                        },
+                      },
+                      next: {
+                        block: {
+                          type: 'poly_local_set',
+                          id: 'loc_other',
+                          fields: { NAME: 'other_scope_var' },
+                          inputs: {
+                            VALUE: { block: { type: 'math_number', id: 'n1', fields: { NUM: 1 } } },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          variables: [
+            { name: 'led_on', id: 'v_led' },
+            { name: 'count', id: 'v_cnt' },
+          ],
+        },
+        ws,
+      );
+
+      // 1. ScopedFieldVariable visual pill badge & grouped dropdown
+      const shField = ws.getBlockById('set_sh')!.getField('VAR') as ScopedFieldVariable;
+      const fileField = ws.getBlockById('set_file')!.getField('VAR') as ScopedFieldVariable;
+      const shadowedField = ws.getBlockById('get_shadowed')!.getField('VAR') as ScopedFieldVariable;
+      expect(shField).toBeInstanceOf(ScopedFieldVariable);
+      expect(shField).toBeInstanceOf(Blockly.FieldVariable);
+      expect(shField.getText()).toBe('led_on'); // raw variable name preserved
+      expect((shField as unknown as { getDisplayText_: () => string }).getDisplayText_()).toBe('shared.led_on');
+      expect((fileField as unknown as { getDisplayText_: () => string }).getDisplayText_()).toBe('count');
+      // Formal procedure param shadows shared variable -> no `shared.` badge!
+      expect((shadowedField as unknown as { getDisplayText_: () => string }).getDisplayText_()).toBe('led_on');
+
+      const varDropdownOpts = shField.getOptions(false);
+      expect(varDropdownOpts[0]).toEqual(['shared.led_on · 跨文件', 'v_led']);
+      expect(varDropdownOpts[1]).toEqual(['count · 本文件', 'v_cnt']);
+
+      // 2. LocalVarFieldDropdown dynamically scopes options to enclosing callback only
+      const locGetField = ws.getBlockById('loc_get')!.getField('NAME') as LocalVarFieldDropdown;
+      expect(locGetField).toBeInstanceOf(LocalVarFieldDropdown);
+      expect(locGetField.getValue()).toBe('cur_temp');
+      const locOpts = locGetField.getOptions(false);
+      const locValues = locOpts.map((o) => (Array.isArray(o) ? o[1] : ''));
+      expect(locValues).toContain('cur_temp');
+      expect(locValues).toContain('delta');
+      expect(locValues).toContain(NEW_LOCAL_VAR_SENTINEL);
+      expect(locValues).not.toContain('other_scope_var');
+
+      // 3. Reconciling cross-file shared function call slots upgrades `calc(a)` -> `calc(a, b)`
+      //    while preserving connected `ARG0 = 7`!
+      const changed = reconcileSharedCallBlocks(ws);
+      expect(changed).toBe(true);
+      const callBlk = ws.getBlockById('call_sh')!;
+      expect(callBlk.getInput('ARG0')?.connection?.targetBlock()?.id).toBe('n7');
+      expect(callBlk.getInput('ARG1')).not.toBeNull();
+      expect(callBlk.getInput('ARG1')?.fieldRow[0]?.getValue()).toBe('b:');
+      expect(backendRegistry.get('lua').generate(ws).code).toContain('shared.calc(7, nil)');
+      expect(backendRegistry.get('python').generate(ws).code).toContain('shared.calc(7, None)');
+      expect(backendRegistry.get('js').generate(ws).code).toContain('shared.calc(7, null)');
+
+      // 4. Live rename + JSON handle rename propagation
+      expect(renameSharedCallBlocksInWorkspace(ws, 'calc', 'compute')).toBe(true);
+      expect(backendRegistry.get('lua').generate(ws).code).toContain('shared.compute(7, nil)');
+
+      const saved = Blockly.serialization.workspaces.save(ws) as Record<string, unknown>;
+      const fakeHandle = {
+        id: 'h1',
+        name: 'vm',
+        color: '#4f46e5',
+        autoStart: true,
+        capabilityConfigs: {},
+        sharedVariables: ['led_on'],
+        sharedFunctions: ['compute'],
+        entryScriptId: 'scr_main',
+        activeScriptId: 'scr_main',
+        scripts: [
+          {
+            id: 'scr_main',
+            name: 'main',
+            workspace: saved,
+            breakpoints: [],
+            updatedAt: '',
+          },
+        ],
+        updatedAt: '',
+      };
+      const renamedHandle = renameSharedFunctionCallsInHandle(fakeHandle, 'compute', 'evaluate');
+      expect(JSON.stringify(renamedHandle.scripts[0].workspace)).toContain('"fnName":"evaluate"');
+
+      // 5. Missing/unshared function sets a non-destructive warning without deleting block
+      const warnSpy = vi.spyOn(callBlk, 'setWarningText');
+      patchWorkspaceContext(ws, { sharedFunctions: [] });
+      reconcileSharedCallBlocks(ws);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('未定义或已转为私有函数'),
+      );
+      warnSpy.mockRestore();
+    } finally {
+      ws.dispose();
     }
   });
 });

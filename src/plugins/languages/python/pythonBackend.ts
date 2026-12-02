@@ -1,5 +1,9 @@
 import * as Blockly from 'blockly';
-import { Order, pythonGenerator } from 'blockly/python';
+import {
+  Order,
+  PythonGenerator,
+  pythonGenerator as builtinPythonGenerator,
+} from 'blockly/python';
 import {
   getActiveHandleSharedFunctions,
   getActiveScriptVarInitials,
@@ -17,9 +21,9 @@ import {
   type WorkspacePassAnalysis,
 } from '../../../core/backends/baseBackend';
 import {
-  codegenContext,
   collectNestedPolyLocalIdents,
   formatSharedVarRef,
+  getCodegenPassContext,
   type CodegenPassContextOptions,
 } from '../../../core/backends/codegenContext';
 import {
@@ -212,9 +216,10 @@ function buildPythonGlobalLineForBlocks(
   excludeParams: string[] = [],
   bodyInputName = 'BODY',
 ): string {
-  const allowedGlobals = codegenContext.compilingSharedModule
-    ? Array.from(codegenContext.sharedVarIdToAttr.values())
-    : codegenContext.globalVarIdents;
+  const passCtx = getCodegenPassContext(rootBlocks[0]?.workspace);
+  const allowedGlobals = passCtx.compilingSharedModule
+    ? Array.from(passCtx.sharedVarIdToAttr.values())
+    : passCtx.globalVarIdents;
   if (allowedGlobals.length === 0) return '';
   const paramSet = new Set(excludeParams);
   const mutatedIdents = new Set<string>();
@@ -226,15 +231,15 @@ function buildPythonGlobalLineForBlocks(
       if (blk.isShadow() || !blk.isEnabled()) continue;
       if (!PY_VAR_WRITE_BLOCK_TYPES.has(blk.type)) continue;
       for (const varIdStr of getBlockVariableFieldIds(blk)) {
-        if (codegenContext.compilingSharedModule) {
-          const attr = codegenContext.sharedVarIdToAttr.get(varIdStr);
+        if (passCtx.compilingSharedModule) {
+          const attr = passCtx.sharedVarIdToAttr.get(varIdStr);
           if (attr && !paramSet.has(attr)) {
             mutatedIdents.add(attr);
           }
         } else {
-          if (codegenContext.sharedVarIdToAttr.has(varIdStr)) continue;
+          if (passCtx.sharedVarIdToAttr.has(varIdStr)) continue;
           const ident = generator.getVariableName(varIdStr);
-          if (ident && !paramSet.has(ident) && !codegenContext.loopOnlyVarIdents.has(ident)) {
+          if (ident && !paramSet.has(ident) && !passCtx.loopOnlyVarIdents.has(ident)) {
             mutatedIdents.add(ident);
           }
         }
@@ -257,51 +262,73 @@ function formatPyZeroBasedIndex(rawIdx: string): string {
   return `int(${trimmed}) - 1`;
 }
 
-export function registerPythonBlockGenerators(): void {
-  if (pythonGeneratorsRegistered) return;
+/**
+ * Dedicated PythonGenerator subclass so we NEVER mutate Blockly's global `pythonGenerator`
+ * and directly emit structured variable declarations in `init(workspace)` (zero regex scraping).
+ */
+class PolyPythonGenerator extends PythonGenerator {
+  constructor() {
+    super();
+    Object.assign(this.forBlock, builtinPythonGenerator.forBlock);
+  }
 
-  // Wrap Blockly's pythonGenerator.init so:
-  // 1) Cross-file shared variables are NOT re-declared at module top level
-  // 2) Unused handle-synced variables do NOT pollute top level
-  // 3) Used single-file globals emit their configured `initialValue` (`step = 0`, `items = []`, `x = None`)
-  const origInit = pythonGenerator.init.bind(pythonGenerator);
-  pythonGenerator.init = (workspace: Blockly.Workspace) => {
-    origInit(workspace);
-    const sharedIdents = codegenContext.sharedVarIdents;
-    const usedIdents = codegenContext.usedVarIdents;
-    const scriptInitials = getActiveScriptVarInitials(workspace);
-    const identToVarName = new Map<string, string>();
-    for (const v of workspace.getVariableMap().getAllVariables()) {
-      identToVarName.set(pythonGenerator.getVariableName(v.getId()), v.getName());
+  override init(workspace: Blockly.Workspace): void {
+    Blockly.CodeGenerator.prototype.init.call(this, workspace);
+    this.PASS = `${this.INDENT}pass\n`;
+    if (!this.nameDB_) {
+      this.nameDB_ = new Blockly.Names(this.RESERVED_WORDS_);
+    } else {
+      this.nameDB_.reset();
     }
+    this.nameDB_.setVariableMap(workspace.getVariableMap());
+    this.nameDB_.populateVariables(workspace);
+    this.nameDB_.populateProcedures(workspace);
 
-    const defs = (
-      pythonGenerator as unknown as { definitions_: Record<string, string> }
-    ).definitions_;
-    if (typeof defs.variables === 'string') {
-      const kept: string[] = [];
-      for (const line of defs.variables.split('\n')) {
-        const m = line.match(/^([A-Za-z0-9_]+)\s*=\s*None$/);
-        if (!m) {
-          if (line.trim()) kept.push(line);
-          continue;
-        }
-        const ident = m[1];
-        if (codegenContext.compilingSharedModule) continue;
-        if (sharedIdents.has(ident)) continue;
+    const passCtx = getCodegenPassContext(workspace);
+    const sharedIdents = passCtx.sharedVarIdents;
+    const usedIdents = passCtx.usedVarIdents;
+    const scriptInitials = getActiveScriptVarInitials(workspace);
+
+    const kept: string[] = [];
+    const seen = new Set<string>();
+    if (!passCtx.compilingSharedModule) {
+      const devvars = Blockly.Variables.allDeveloperVariables(workspace);
+      for (const devName of devvars) {
+        const ident = this.nameDB_.getName(
+          devName,
+          Blockly.Names.NameType.DEVELOPER_VARIABLE,
+        );
+        if (seen.has(ident) || sharedIdents.has(ident)) continue;
         if (usedIdents !== null && !usedIdents.has(ident)) continue;
-        const varName = identToVarName.get(ident) ?? ident;
+        seen.add(ident);
+        kept.push(`${ident} = None`);
+      }
+
+      const variables = Blockly.Variables.allUsedVarModels(workspace);
+      for (const v of variables) {
+        const ident = this.getVariableName(v.getId());
+        if (seen.has(ident) || sharedIdents.has(ident)) continue;
+        if (usedIdents !== null && !usedIdents.has(ident)) continue;
+        seen.add(ident);
         kept.push(
-          `${ident} = ${formatInitialValueForDialect(scriptInitials[varName], PYTHON_DIALECT)}`,
+          `${ident} = ${formatInitialValueForDialect(scriptInitials[v.getName()], PYTHON_DIALECT)}`,
         );
       }
-      if (kept.length > 0) {
-        defs.variables = kept.join('\n');
-      } else {
-        delete defs.variables;
-      }
     }
-  };
+
+    if (kept.length > 0) {
+      this.definitions_['variables'] = kept.join('\n');
+    } else {
+      delete this.definitions_['variables'];
+    }
+    this.isInitialized = true;
+  }
+}
+
+const pythonGenerator = new PolyPythonGenerator();
+
+export function registerPythonBlockGenerators(): void {
+  if (pythonGeneratorsRegistered) return;
 
   pythonGenerator.forBlock['variables_get'] = (block, generator) => {
     const ref = formatPythonVarRef(
@@ -361,7 +388,9 @@ export function registerPythonBlockGenerators(): void {
     const rawBranch = generator.statementToCode(block, 'DO');
     const branch =
       rawBranch ||
-      (codegenContext.debugPass ? '  await _poly_yield_check()\n' : '  pass\n');
+      (getCodegenPassContext(block.workspace).debugPass
+        ? '  await _poly_yield_check()\n'
+        : '  pass\n');
     const fromNum = Number(from.trim());
     const toNum = Number(to.trim());
     const byNum = Number(by.trim());
@@ -408,11 +437,12 @@ export function registerPythonBlockGenerators(): void {
 
   // Unified Scheme 1 single-thread coroutine ABI: `on_start` ALWAYS exports as `async def on_start():`
   pythonGenerator.forBlock['poly_on_start'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const body = generator.statementToCode(block, 'BODY');
     const globalLine = buildPythonGlobalLineForBlocks([block], generator);
     const hoistedLocals = buildPythonHoistedLocalsLine([block], 'BODY', '  ');
     const safeBody = body.trim() ? body : '  pass\n';
-    if (codegenContext.debugPass) {
+    if (passCtx.debugPass) {
       return `async def on_start():\n${globalLine}${hoistedLocals}${safeBody}\n`;
     }
     return (
@@ -440,7 +470,9 @@ export function registerPythonBlockGenerators(): void {
     const rawBranch = generator.statementToCode(block, 'DO');
     const branch =
       rawBranch ||
-      (codegenContext.debugPass ? '  await _poly_yield_check()\n' : generator.PASS);
+      (getCodegenPassContext(block.workspace).debugPass
+        ? '  await _poly_yield_check()\n'
+        : generator.PASS);
     return `for _count in range(int(${times})):\n${branch}`;
   };
 
@@ -456,7 +488,9 @@ export function registerPythonBlockGenerators(): void {
     const rawBranch = generator.statementToCode(block, 'DO');
     const branch =
       rawBranch ||
-      (codegenContext.debugPass ? '  await _poly_yield_check()\n' : generator.PASS);
+      (getCodegenPassContext(block.workspace).debugPass
+        ? '  await _poly_yield_check()\n'
+        : generator.PASS);
 
     const toNum = Number(to.trim());
     const byTrim = by.trim();
@@ -483,7 +517,7 @@ export function registerPythonBlockGenerators(): void {
     pythonGenerator.forBlock['controls_whileUntil'] = (block, generator) => {
       const code = origPyWhileUntil(block, generator);
       if (
-        codegenContext.debugPass &&
+        getCodegenPassContext(block.workspace).debugPass &&
         typeof code === 'string' &&
         !block.getInputTargetBlock('DO')
       ) {
@@ -597,12 +631,13 @@ export function registerPythonBlockGenerators(): void {
     const wrapDef =
       (orig: typeof origDefReturn) =>
       (block: Blockly.Block, generator: typeof pythonGenerator) => {
+        const passCtx = getCodegenPassContext(block.workspace);
         const rawName = String(block.getFieldValue('NAME') || '').trim();
         const sharedFnSet = new Set(
           getActiveHandleSharedFunctions(block.workspace) ?? [],
         );
         const isSharedFn = sharedFnSet.has(rawName);
-        if (isSharedFn && !codegenContext.compilingSharedModule) {
+        if (isSharedFn && !passCtx.compilingSharedModule) {
           return null;
         }
 
@@ -628,7 +663,7 @@ export function registerPythonBlockGenerators(): void {
           let nextCode = existing.replace(/^[ \t]+global [^\n]+\n/gm, '');
 
           // Deterministic cross-workspace attribute identifier for `shared.py`
-          if (isSharedFn && codegenContext.compilingSharedModule) {
+          if (isSharedFn && passCtx.compilingSharedModule) {
             const sharedFnIdent = resolveSharedFnIdent(rawName);
             nextCode = nextCode.replace(
               /(^|\n)(async\s+)?def\s+[A-Za-z0-9_]+\s*\(/,
@@ -653,8 +688,8 @@ export function registerPythonBlockGenerators(): void {
           }
 
           const shouldBeAsync =
-            codegenContext.debugPass ||
-            codegenContext.asyncFnNames.has(rawName);
+            passCtx.debugPass ||
+            passCtx.asyncFnNames.has(rawName);
           if (shouldBeAsync) {
             nextCode = nextCode.replace(/(^|\n)def /, '$1async def ');
           }
@@ -670,17 +705,19 @@ export function registerPythonBlockGenerators(): void {
   }
 
   const formatPyProcCall = (
+    workspace: Blockly.Workspace | null | undefined,
     rawName: string,
     fnIdent: string,
     argsStr: string,
     isShared: boolean,
     asExpr: boolean,
   ): string => {
-    const isAsyncClean = codegenContext.asyncFnNames.has(rawName);
-    if (isShared && !codegenContext.compilingSharedModule) {
-      const modName = codegenContext.sharedModuleName || 'shared';
-      codegenContext.usedSharedModule = true;
-      if (codegenContext.debugPass) {
+    const passCtx = getCodegenPassContext(workspace);
+    const isAsyncClean = passCtx.asyncFnNames.has(rawName);
+    if (isShared && !passCtx.compilingSharedModule) {
+      const modName = passCtx.sharedModuleName || 'shared';
+      passCtx.usedSharedModule = true;
+      if (passCtx.debugPass) {
         const callArgs = argsStr
           ? `${JSON.stringify(modName)}, ${JSON.stringify(fnIdent)}, ${argsStr}`
           : `${JSON.stringify(modName)}, ${JSON.stringify(fnIdent)}`;
@@ -697,7 +734,7 @@ export function registerPythonBlockGenerators(): void {
 
     // Local call (or shared function calling another shared function inside `shared.py`)
     const expr = `${fnIdent}(${argsStr})`;
-    if (codegenContext.debugPass || isAsyncClean) {
+    if (passCtx.debugPass || isAsyncClean) {
       return asExpr ? `(await ${expr})` : `await ${expr}`;
     }
     return expr;
@@ -720,10 +757,11 @@ export function registerPythonBlockGenerators(): void {
     for (let i = 0; i < (call.arguments_?.length ?? 0); i++) {
       args.push(generator.valueToCode(block, `ARG${i}`, Order.NONE) || 'None');
     }
-    return `${formatPyProcCall(rawName, fnIdent, args.join(', '), isShared, false)}\n`;
+    return `${formatPyProcCall(block.workspace, rawName, fnIdent, args.join(', '), isShared, false)}\n`;
   };
 
   pythonGenerator.forBlock['procedures_callreturn'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const call = block as Blockly.Block & {
       getProcedureCall?: () => string;
       arguments_?: string[];
@@ -740,9 +778,9 @@ export function registerPythonBlockGenerators(): void {
     for (let i = 0; i < (call.arguments_?.length ?? 0); i++) {
       args.push(generator.valueToCode(block, `ARG${i}`, Order.NONE) || 'None');
     }
-    const out = formatPyProcCall(rawName, fnIdent, args.join(', '), isShared, true);
+    const out = formatPyProcCall(block.workspace, rawName, fnIdent, args.join(', '), isShared, true);
     const needsAtomic =
-      codegenContext.debugPass || codegenContext.asyncFnNames.has(rawName);
+      passCtx.debugPass || passCtx.asyncFnNames.has(rawName);
     return [out, needsAtomic ? Order.ATOMIC : Order.FUNCTION_CALL];
   };
 
@@ -760,7 +798,7 @@ export function registerPythonBlockGenerators(): void {
     const args = meta.params.map(
       (_p, idx) => generator.valueToCode(block, `ARG${idx}`, Order.NONE) || 'None',
     );
-    return formatPyProcCall(meta.fnName, fnIdent, args.join(', '), true, asExpr);
+    return formatPyProcCall(block.workspace, meta.fnName, fnIdent, args.join(', '), true, asExpr);
   };
 
   pythonGenerator.forBlock['poly_call_shared_noreturn'] = (block, generator) => {
@@ -768,12 +806,13 @@ export function registerPythonBlockGenerators(): void {
   };
 
   pythonGenerator.forBlock['poly_call_shared_return'] = (block, generator) => {
+    const passCtx = getCodegenPassContext(block.workspace);
     const meta = (
       block as Blockly.Block & { sharedFnMeta_?: { fnName: string } }
     ).sharedFnMeta_;
     const needsAtomic =
-      codegenContext.debugPass ||
-      Boolean(meta?.fnName && codegenContext.asyncFnNames.has(meta.fnName));
+      passCtx.debugPass ||
+      Boolean(meta?.fnName && passCtx.asyncFnNames.has(meta.fnName));
     return [
       emitPySharedFnCall(block, generator, true),
       needsAtomic ? Order.ATOMIC : Order.FUNCTION_CALL,
@@ -1228,8 +1267,9 @@ export class PythonBackendAdapter extends BaseScriptBackend<void> {
       );
 
     pythonGenerator.forBlock[b.type] = (block, generator) => {
+      const passCtx = getCodegenPassContext(block.workspace);
       hoistImports(generator, hatSpec.imports?.python);
-      const defKw = codegenContext.debugPass ? 'async def' : 'def';
+      const defKw = passCtx.debugPass ? 'async def' : 'def';
       const formalParams = hatSpec.params ?? [];
       const branchFormalParams = hatSpec.extractBranchFnPrefix ? [] : formalParams;
 
@@ -1242,7 +1282,7 @@ export class PythonBackendAdapter extends BaseScriptBackend<void> {
         );
         const hoistedLocals = buildPythonHoistedLocalsLine([block], 'BODY', '  ');
         const safeBody = body.trim() ? body : '  pass\n';
-        if (codegenContext.debugPass) {
+        if (passCtx.debugPass) {
           return `${defKw} ${hatSpec.eventName}(${paramsStr}):\n${globalLine}${hoistedLocals}${safeBody}\n`;
         }
         return (
@@ -1254,8 +1294,8 @@ export class PythonBackendAdapter extends BaseScriptBackend<void> {
       }
 
       const dispatchKey = `${hatSpec.eventName}:${b.type}`;
-      if (codegenContext.emittedDispatchEvents.has(dispatchKey)) return '';
-      codegenContext.emittedDispatchEvents.add(dispatchKey);
+      if (passCtx.emittedDispatchEvents.has(dispatchKey)) return '';
+      passCtx.emittedDispatchEvents.add(dispatchKey);
 
       const matchingHats = block.workspace
         .getTopBlocks(true)
@@ -1282,7 +1322,7 @@ export class PythonBackendAdapter extends BaseScriptBackend<void> {
           );
           const safeBody = rawBody.trim() ? rawBody : '  pass\n';
           const headerComment = comment.trim() ? `${comment.trim()}\n` : '';
-          if (codegenContext.debugPass) {
+          if (passCtx.debugPass) {
             return `${defKw} ${fnName}(${branchParamsStr}):\n${branchGlobalLine}${branchHoistedLocals}${safeBody}\n`;
           }
           return (
@@ -1320,7 +1360,7 @@ export class PythonBackendAdapter extends BaseScriptBackend<void> {
         const indentedBody = rawBody.trim()
           ? indentLines(rawBody, '  ')
           : '    pass\n';
-        if (codegenContext.debugPass) {
+        if (passCtx.debugPass) {
           branches.push(`  ${kw} ${cond}:${comment}\n${indentedBody}`);
         } else {
           branches.push(
