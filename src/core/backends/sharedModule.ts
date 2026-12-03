@@ -236,15 +236,14 @@ export function buildHandleSharedModule(
   const debugFnBlocks: string[] = [];
   const fnEntries: HandleSharedModuleFnEntry[] = [];
 
-  const procCompileContext: CompileContext = {
-    channelPoolConfigs,
-    sharedVariables: explicitVars,
-    sharedFunctions: explicitFns,
-    handleScripts: metas,
-    currentScriptId: effectiveHandle.entryScriptId,
-  };
-
   for (const proc of procSources) {
+    const procCompileContext: CompileContext = {
+      channelPoolConfigs,
+      sharedVariables: explicitVars,
+      sharedFunctions: explicitFns,
+      handleScripts: metas,
+      currentScriptId: proc.scriptId,
+    };
     const compiled = adapter.compileSharedProcedure({
       name: proc.name,
       params: proc.params,

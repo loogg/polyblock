@@ -5,6 +5,7 @@ import { extensionRegistry } from '../extensions/registry';
 import { registerChannelIdField } from './channelField';
 import { LOCAL_VAR_FIELD_TYPE, registerScopedFields } from './scopedFields';
 import {
+  getActiveHandleScriptId,
   getActiveHandleScripts,
   getActiveHandleSharedFunctions,
   getSiblingScriptDropdownOptions,
@@ -517,6 +518,55 @@ export function registerPolyBlocks(): void {
     },
   );
 
+  // Work around upstream `@blockly/block-plus-minus@13.5.0` calling the removed Blockly v11
+  // `workspace.deleteVariableById(id)` inside `procedure_def_mutator.finishEditing_` when editing
+  // procedure parameter names (which otherwise throws TypeError, leaves orphaned vars, and breaks
+  // Blockly ephemeral focus). Registered through official `Blockly.Extensions` (runs after mutator).
+  type PlusMinusParamField = Blockly.FieldTextInput & {
+    varIdsToDelete_?: string[];
+    preEditVarModel_?: Blockly.IVariableModel<Blockly.IVariableState> | null;
+  };
+  type PlusMinusProcBlock = Blockly.Block & {
+    argData_?: Array<{
+      argId: string;
+      model: Blockly.IVariableModel<Blockly.IVariableState>;
+    }>;
+    finishEditing_?: (this: PlusMinusParamField, finalVal: string) => void;
+  };
+  if (Blockly.Extensions.isRegistered('procedure_rename')) {
+    Blockly.Extensions.unregister('procedure_rename');
+  }
+  Blockly.Extensions.register(
+    'procedure_rename',
+    function (this: PlusMinusProcBlock) {
+      this.getField('NAME')?.setValidator(Blockly.Procedures.rename);
+      if (typeof this.finishEditing_ === 'function') {
+        this.finishEditing_ = function finishEditingV13Compat(
+          this: PlusMinusParamField,
+        ) {
+          const blk = this.getSourceBlock() as PlusMinusProcBlock | null;
+          const ws = blk?.workspace;
+          const keepId = blk?.argData_
+            ?.find((d) => d.argId === this.name)
+            ?.model?.getId();
+          if (ws && Array.isArray(this.varIdsToDelete_)) {
+            const varMap = ws.getVariableMap();
+            for (const id of this.varIdsToDelete_) {
+              if (id && id !== keepId) {
+                const model = varMap.getVariableById(id);
+                if (model) varMap.deleteVariable(model);
+              }
+            }
+          }
+          if (Array.isArray(this.varIdsToDelete_)) {
+            this.varIdsToDelete_.length = 0;
+          }
+          this.preEditVarModel_ = null;
+        };
+      }
+    },
+  );
+
   // Initialize declarative extension packs from the equal-rights global catalog
   extensionRegistry.ensureInitialized();
 
@@ -581,8 +631,13 @@ export function reconcileSharedCallBlocks(
     const def = proc.getProcedureDef?.();
     const params = Array.isArray(def?.[1]) ? def[1].map(String) : [];
     const existing = liveMetaByName.get(fnName);
+    const currentScriptId = getActiveHandleScriptId(workspace);
+    const currentScriptName =
+      handleScripts.find((s) => s.id === currentScriptId)?.name ??
+      existing?.scriptName ??
+      'shared';
     liveMetaByName.set(fnName, {
-      scriptName: existing?.scriptName ?? 'shared',
+      scriptName: existing?.scriptName ?? currentScriptName,
       params,
       hasReturn: top.type === 'procedures_defreturn',
     });

@@ -155,6 +155,8 @@ export function BlocklyDialogModal({
   const isPrompt = request.kind === 'prompt';
   const isLocalVarPrompt =
     isPrompt && request.message.includes('局部变量');
+  const isLocalVarRenamePrompt =
+    isLocalVarPrompt && request.message.includes('重命名');
   const isVariablePrompt =
     isCreateVar ||
     (isPrompt &&
@@ -332,7 +334,9 @@ export function BlocklyDialogModal({
         : '新建单文件全局变量'
       : isPrompt
         ? isLocalVarPrompt
-          ? '命名局部变量'
+          ? isLocalVarRenamePrompt
+            ? '重命名局部变量'
+            : '命名局部变量'
           : isRenamePrompt
             ? renamingIsShared
               ? '重命名跨文件全局变量'
@@ -704,7 +708,7 @@ export function BlocklyDialogModal({
                   disabled={!validation.valid}
                   onClick={confirm}
                 >
-                  {isRenamePrompt ? '确认重命名' : '确认创建'}
+                  {isRenamePrompt || isLocalVarRenamePrompt ? '确认重命名' : '确认创建'}
                 </button>
               </div>
             </>

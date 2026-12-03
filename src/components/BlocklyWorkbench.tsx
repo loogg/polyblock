@@ -33,6 +33,10 @@ import {
   registerPolyBlocks,
   ScriptNameFieldDropdown,
 } from '../core/blocks/definitions';
+import {
+  repaintScopedVariableFields,
+  repaintScopedVariableFieldsInSubtree,
+} from '../core/blocks/scopedFields';
 import { OPEN_HANDLE_CHANNEL_CONFIG_CALLBACK } from '../core/extensions/registry';
 import {
   MICRO_ZELOS_RENDERER_NAME,
@@ -169,7 +173,7 @@ export type HandleFunctionMutation =
 
 export interface BlocklyWorkbenchHandle {
   getWorkspace: () => Blockly.WorkspaceSvg | null;
-  loadWorkspaceJson: (state: Record<string, unknown>) => void;
+  loadWorkspaceJson: (state: Record<string, unknown>) => boolean;
   saveWorkspaceJson: () => Record<string, unknown>;
   createVariable: (name: string, scope: VariableScopeKind) => void;
   createProcedure: (name: string, hasReturn: boolean) => void;
@@ -191,7 +195,11 @@ interface BlocklyWorkbenchProps {
   enabledCapabilities: string[];
   extraCategories: BlockCategorySpec[];
   channelPoolConfigs: Record<string, ChannelPoolConfig>;
-  onWorkspaceChange: (workspace: Blockly.WorkspaceSvg, isInitial?: boolean) => void;
+  onWorkspaceChange: (
+    workspace: Blockly.WorkspaceSvg,
+    isInitial?: boolean,
+    opts?: { skipDirty?: boolean },
+  ) => void;
   onHandleVariableEvent?: (mutation: HandleVariableMutation) => void;
   onRequestCreateVariable?: (initialScope: VariableScopeKind) => void;
   onRequestCreateFunction?: (initialScope: VariableScopeKind) => void;
@@ -674,6 +682,10 @@ export const BlocklyWorkbench = forwardRef<
       ws,
       uiBindingsRef.current.onEditChannelAlias,
     );
+    if (effectiveFlyoutCollapsedRef.current) {
+      ws.getFlyout()?.setVisible(false);
+      Blockly.svgResize(ws);
+    }
 
     ws.registerButtonCallback('CREATE_SHARED_VARIABLE', () => {
       if (readOnlyLockedRef.current) return;
@@ -700,11 +712,12 @@ export const BlocklyWorkbench = forwardRef<
       onOpenTimerCfgRef.current();
     });
 
+    let initialReconciled = false;
     try {
       Blockly.Events.disable();
       try {
         Blockly.serialization.workspaces.load(initialDataRef.current, ws);
-        reconcileSharedCallBlocks(ws);
+        initialReconciled = reconcileSharedCallBlocks(ws);
         declutterIfOverlapping(ws);
       } finally {
         Blockly.Events.enable();
@@ -716,7 +729,11 @@ export const BlocklyWorkbench = forwardRef<
     lastScaleRef.current = ws.getScale();
     setZoomPct(Math.round(ws.getScale() * 100));
     requestAnimationFrame(() => syncFlyoutWidth(ws));
-    onChangeRef.current(ws, true);
+    if (initialReconciled) {
+      onChangeRef.current(ws, false, { skipDirty: true });
+    } else {
+      onChangeRef.current(ws, true);
+    }
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let zoomRafId: number | null = null;
@@ -776,6 +793,12 @@ export const BlocklyWorkbench = forwardRef<
         if (activeCatRef.current === 'variables') {
           setTimeout(() => refreshFlyout('variables', ''), 0);
         }
+      } else if (event.type === Blockly.Events.BLOCK_MOVE) {
+        const me = event as Blockly.Events.BlockMove;
+        const moved = me.blockId ? ws.getBlockById(me.blockId) : null;
+        if (moved) {
+          repaintScopedVariableFieldsInSubtree(moved);
+        }
       } else if (event.type === Blockly.Events.BLOCK_CHANGE) {
         const ce = event as Blockly.Events.BlockChange;
         const blk = ce.blockId ? ws.getBlockById(ce.blockId) : null;
@@ -783,6 +806,10 @@ export const BlocklyWorkbench = forwardRef<
           blk &&
           (blk.type === 'procedures_defnoreturn' || blk.type === 'procedures_defreturn')
         ) {
+          if (ce.element === 'mutation' || (ce.element === 'field' && ce.name !== 'NAME')) {
+            repaintScopedVariableFieldsInSubtree(blk);
+            reconcileSharedCallBlocks(ws);
+          }
           if (
             ce.element === 'field' &&
             ce.name === 'NAME' &&
@@ -823,6 +850,9 @@ export const BlocklyWorkbench = forwardRef<
       } else if (event.type === Blockly.Events.BLOCK_CREATE) {
         const cre = event as Blockly.Events.BlockCreate;
         const blk = cre.blockId ? ws.getBlockById(cre.blockId) : null;
+        if (blk) {
+          repaintScopedVariableFieldsInSubtree(blk);
+        }
         if (
           blk &&
           (blk.type === 'procedures_defnoreturn' ||
@@ -921,7 +951,11 @@ export const BlocklyWorkbench = forwardRef<
     }
     const reconciled = reconcileSharedCallBlocks(ws);
     if (reconciled) {
-      onChangeRef.current(ws, true);
+      if (readOnlyLockedRef.current) {
+        onChangeRef.current(ws, true);
+      } else {
+        onChangeRef.current(ws, false, { skipDirty: true });
+      }
     }
   }, [compileContext.handleScripts, compileContext.sharedFunctions]);
 
@@ -929,15 +963,7 @@ export const BlocklyWorkbench = forwardRef<
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
-    for (const blk of ws.getAllBlocks(false)) {
-      for (const input of blk.inputList) {
-        for (const field of input.fieldRow) {
-          if (field instanceof Blockly.FieldVariable) {
-            field.forceRerender();
-          }
-        }
-      }
-    }
+    repaintScopedVariableFields(ws);
     if (activeCatRef.current === 'variables') {
       refreshFlyout('variables', searchQueryRef.current);
     }
@@ -1000,12 +1026,13 @@ export const BlocklyWorkbench = forwardRef<
       getWorkspace: () => workspaceRef.current,
       loadWorkspaceJson: (state) => {
         const ws = workspaceRef.current;
-        if (!ws) return;
+        if (!ws) return false;
+        let reconciled = false;
         Blockly.Events.disable();
         try {
           ws.clear();
           Blockly.serialization.workspaces.load(state, ws);
-          reconcileSharedCallBlocks(ws);
+          reconciled = reconcileSharedCallBlocks(ws);
           declutterIfOverlapping(ws);
           if (readOnlyLockedRef.current) {
             applyWorkspaceReadOnlyLock(ws, true);
@@ -1023,6 +1050,7 @@ export const BlocklyWorkbench = forwardRef<
         );
         refreshFlyout(activeCatRef.current, searchQueryRef.current);
         ws.scroll(0, 0);
+        return reconciled;
       },
       saveWorkspaceJson: () => {
         const ws = workspaceRef.current;

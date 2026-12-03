@@ -290,8 +290,27 @@ export function useProjectStore({
       if (ws) {
         bindWorkspaceContext(ws, nextCtx);
       }
-      workbenchRef.current?.loadWorkspaceJson(syncedWorkspace);
+      const reconciledOnLoad =
+        workbenchRef.current?.loadWorkspaceJson(syncedWorkspace) ?? false;
       if (ws) {
+        if (reconciledOnLoad && !opts?.preserveExecution) {
+          const reconciledSnapshot = workbenchRef.current?.saveWorkspaceJson();
+          if (reconciledSnapshot) {
+            const targetProjId = nextProj.id;
+            const targetHdlId = nextHandle.id;
+            const targetScrId = nextScript.id;
+            setStore((prev) =>
+              updateProjectById(prev, targetProjId, (proj) =>
+                updateHandleById(proj, targetHdlId, (hdl) => ({
+                  ...hdl,
+                  scripts: hdl.scripts.map((s) =>
+                    s.id === targetScrId ? { ...s, workspace: reconciledSnapshot } : s,
+                  ),
+                })),
+              ),
+            );
+          }
+        }
         regenerateFromWorkspace(ws, nextProj.language);
       }
       if (opts?.preserveExecution) {
@@ -503,17 +522,33 @@ export function useProjectStore({
         nextFns = prevFns.filter((n) => n !== mutation.name);
       }
 
+      const ws = workbenchRef.current?.getWorkspace();
+      if (ws && mutation.kind === 'rename') {
+        renameSharedCallBlocksInWorkspace(ws, mutation.oldName, mutation.newName);
+      }
+      // Capture live active canvas snapshot BEFORE store mutation so 60ms debounce cannot race with rename
+      const liveSnapshot = ws ? workbenchRef.current?.saveWorkspaceJson() : undefined;
+      const activeScrId = activeScriptIdRef.current;
+
       setStore((prev) =>
         updateProjectById(prev, projId, (proj) =>
           updateHandleById(proj, hdlId, (hdl) => {
+            const flushedHdl = liveSnapshot
+              ? {
+                  ...hdl,
+                  scripts: hdl.scripts.map((s) =>
+                    s.id === activeScrId ? { ...s, workspace: liveSnapshot } : s,
+                  ),
+                }
+              : hdl;
             const renamedHdl =
               mutation.kind === 'rename'
                 ? renameSharedFunctionCallsInHandle(
-                    hdl,
+                    flushedHdl,
                     mutation.oldName,
                     mutation.newName,
                   )
-                : hdl;
+                : flushedHdl;
             return {
               ...renamedHdl,
               sharedFunctions: nextFns,
@@ -522,11 +557,7 @@ export function useProjectStore({
           }),
         ),
       );
-      const ws = workbenchRef.current?.getWorkspace();
       if (ws) {
-        if (mutation.kind === 'rename') {
-          renameSharedCallBlocksInWorkspace(ws, mutation.oldName, mutation.newName);
-        }
         patchWorkspaceContext(ws, { sharedFunctions: nextFns });
         regenerateFromWorkspace(ws, languageRef.current);
       }
@@ -536,11 +567,17 @@ export function useProjectStore({
   );
 
   const handleWorkspaceChange = useCallback(
-    (ws: Blockly.WorkspaceSvg, isInitial = false) => {
+    (
+      ws: Blockly.WorkspaceSvg,
+      isInitial = false,
+      opts?: { skipDirty?: boolean },
+    ) => {
       if (executionBridgeRef.current.isExecutionActive()) return;
       regenerateFromWorkspace(ws, languageRef.current);
       if (isInitial) return;
-      setIsDirty(true);
+      if (!opts?.skipDirty) {
+        setIsDirty(true);
+      }
 
       const snapshot = workbenchRef.current?.saveWorkspaceJson();
       if (!snapshot) return;

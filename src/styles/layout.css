@@ -28,6 +28,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 0 0 auto;
+}
+
+.topbar-group:first-child {
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -41,6 +46,7 @@
   color: var(--text-primary);
   padding-right: 4px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .brand-logo {
@@ -57,6 +63,11 @@
   align-items: center;
 }
 
+.topbar-group:first-child > .popover-anchor {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
 .project-switcher-btn {
   display: inline-flex;
   align-items: center;
@@ -69,7 +80,8 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--text-primary);
-  max-width: 245px;
+  max-width: min(230px, 100%);
+  min-width: 0;
   transition: border-color 0.14s, background 0.14s;
 }
 
@@ -1287,7 +1299,7 @@
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1240px) {
   .app-topbar {
     gap: 6px;
     padding: 0 8px;
@@ -1296,10 +1308,20 @@
     gap: 5px;
   }
   .project-switcher-btn {
-    max-width: 165px;
+    max-width: min(175px, 100%);
     padding: 0 7px;
   }
   .app-topbar .btn-ghost span {
     display: none;
+  }
+}
+
+@media (max-width: 1060px) {
+  .brand-mark span,
+  .project-script-count {
+    display: none;
+  }
+  .project-switcher-btn {
+    max-width: min(140px, 100%);
   }
 }

@@ -3,6 +3,7 @@ import type {
   ScriptLanguageId,
   VariableInitialValue,
 } from '../../types/project';
+import { reconcileSharedCallBlocks } from '../blocks/definitions';
 import {
   bindWorkspaceContext,
   getActiveHandleScripts,
@@ -617,6 +618,7 @@ export abstract class BaseScriptBackend<TDebugMeta = void>
 
     try {
       Blockly.serialization.workspaces.load(isolatedJson, ws);
+      reconcileSharedCallBlocks(ws);
       const topBlock = ws.getTopBlocks(false)[0];
       if (!topBlock) {
         return {

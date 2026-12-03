@@ -664,7 +664,7 @@ export function renameSharedFunctionCallsInHandle(
       changed = true;
     }
 
-    for (const key of ['blocks', 'inputs', 'next', 'block'] as const) {
+    for (const key of ['blocks', 'next', 'block', 'shadow'] as const) {
       if (nextObj[key] !== undefined) {
         const sub = visitAndPatch(nextObj[key]);
         if (sub.changed) {
@@ -674,7 +674,7 @@ export function renameSharedFunctionCallsInHandle(
         }
       }
     }
-    // Also recurse into every named input wrapper (`inputs: { ARG0: { block: ... } }`)
+    // Recurse into every named input wrapper (`inputs: { ARG0: { block: ... } }`)
     if (obj.inputs && typeof obj.inputs === 'object' && !Array.isArray(obj.inputs)) {
       const inputsRec = nextObj.inputs as Record<string, unknown>;
       let inputsChanged = false;

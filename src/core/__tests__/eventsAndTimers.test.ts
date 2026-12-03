@@ -11,6 +11,9 @@ import {
 import {
   LocalVarFieldDropdown,
   NEW_LOCAL_VAR_SENTINEL,
+  RENAME_LOCAL_VAR_SENTINEL,
+  renameLocalVarInEnclosingScope,
+  repaintScopedVariableFieldsInSubtree,
   ScopedFieldVariable,
 } from '../blocks/scopedFields';
 import { renameSharedFunctionCallsInHandle } from '../projects/handleVariables';
@@ -1834,5 +1837,413 @@ describe('Phase 5 & 6: Event-Driven ABI, Local Scoped Vars, Scope Tree & Multi-C
     } finally {
       ws.dispose();
     }
+  });
+
+  it('Adversarial edge cases: dynamic param-shadow repaint, scope-wide local rename, undeclared local error, disposed-block guard & nested shared-to-shared reconciliation', async () => {
+    const ws = new Blockly.Workspace();
+    try {
+      bindWorkspaceContext(ws, {
+        sharedVariables: ['led_on'],
+        sharedFunctions: ['calc', 'wrapper'],
+        currentScriptId: 'scr_main',
+        handleScripts: [
+          {
+            id: 'scr_main',
+            name: 'main',
+            isEntry: true,
+            declaredEvents: ['on_start'],
+            requiredScripts: [],
+            declaredFunctions: [],
+          },
+          {
+            id: 'scr_utils',
+            name: 'utils',
+            isEntry: false,
+            declaredEvents: [],
+            requiredScripts: [],
+            declaredFunctions: [
+              {
+                name: 'calc',
+                params: ['a', 'b'],
+                hasReturn: true,
+                scriptId: 'scr_utils',
+                scriptName: 'utils',
+              },
+            ],
+          },
+        ],
+      });
+
+      Blockly.serialization.workspaces.load(
+        {
+          blocks: {
+            languageVersion: 0,
+            blocks: [
+              {
+                type: 'poly_on_start',
+                id: 'st_adv',
+                inputs: {
+                  BODY: {
+                    block: {
+                      type: 'poly_local_set',
+                      id: 'loc_set_main',
+                      fields: { NAME: 'cur_temp' },
+                      inputs: {
+                        VALUE: { block: { type: 'math_number', id: 'n10', fields: { NUM: 10 } } },
+                      },
+                      next: {
+                        block: {
+                          type: 'poly_print',
+                          id: 'pr_loc',
+                          inputs: {
+                            VALUE: {
+                              block: {
+                                type: 'poly_local_get',
+                                id: 'loc_get_main',
+                                fields: { NAME: 'cur_temp' },
+                              },
+                            },
+                          },
+                          next: {
+                            block: {
+                              type: 'poly_print',
+                              id: 'pr_sh_movable',
+                              inputs: {
+                                VALUE: {
+                                  block: {
+                                    type: 'variables_get',
+                                    id: 'get_movable',
+                                    fields: { VAR: { id: 'v_led' } },
+                                  },
+                                },
+                              },
+                              next: {
+                                block: {
+                                  // Statement call block calling a return-value shared fn -> return mismatch error!
+                                  type: 'poly_call_shared_noreturn',
+                                  id: 'call_mismatch',
+                                  extraState: {
+                                    scriptName: 'old_name',
+                                    fnName: 'calc',
+                                    params: ['a'],
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                type: 'procedures_defnoreturn',
+                id: 'fn_param_host',
+                fields: { NAME: 'host_fn' },
+                extraState: { params: [{ name: 'led_on', id: 'v_led' }] },
+                inputs: {
+                  STACK: {
+                    block: {
+                      type: 'poly_local_set',
+                      id: 'loc_set_other_scope',
+                      fields: { NAME: 'cur_temp' },
+                      inputs: {
+                        VALUE: { block: { type: 'math_number', id: 'n2', fields: { NUM: 2 } } },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          variables: [{ name: 'led_on', id: 'v_led' }],
+        },
+        ws,
+      );
+
+      // 1. Dynamic param-shadowing repaint when moving a shared var block INTO & OUT OF a procedure
+      const movableBlk = ws.getBlockById('get_movable')!;
+      const movableField = movableBlk.getField('VAR') as ScopedFieldVariable;
+      const rerenderSpy = vi.spyOn(movableField, 'forceRerender');
+      const getDisp = () =>
+        (movableField as unknown as { getDisplayText_: () => string }).getDisplayText_();
+
+      expect(getDisp()).toBe('shared.led_on');
+      expect(movableField.getOptions(false)[0]).toEqual(['shared.led_on · 跨文件', 'v_led']);
+
+      // Move the `poly_print(get_movable)` block INTO `host_fn(led_on)`
+      const prMovable = ws.getBlockById('pr_sh_movable')!;
+      prMovable.unplug(true);
+      const otherScopeLoc = ws.getBlockById('loc_set_other_scope')!;
+      otherScopeLoc.nextConnection!.connect(prMovable.previousConnection!);
+      repaintScopedVariableFieldsInSubtree(prMovable);
+
+      expect(rerenderSpy).toHaveBeenCalled();
+      expect(getDisp()).toBe('led_on');
+      expect(movableField.getOptions(false)[0]).toEqual(['led_on · 函数形参', 'v_led']);
+      expect(
+        (movableField as unknown as { selectedOption?: [string, string] }).selectedOption?.[0],
+      ).toBe('led_on · 函数形参');
+
+      // Move it back out to top-level -> badge & cached selectedOption/ARIA restore to `shared.led_on`
+      prMovable.unplug(false);
+      repaintScopedVariableFieldsInSubtree(prMovable);
+      expect(getDisp()).toBe('shared.led_on');
+      expect(
+        (movableField as unknown as { selectedOption?: [string, string] }).selectedOption?.[0],
+      ).toBe('shared.led_on · 跨文件');
+      rerenderSpy.mockRestore();
+
+      // 1b. Blockly v13 compatibility fix for `@blockly/block-plus-minus` procedure param editing:
+      //     editing param `x` -> `t` -> `led_on` must NOT throw `deleteVariableById is not a function`
+      //     and must clean up temporary intermediate variables (`x`, `t`) without leaving orphans!
+      const pmProc = ws.newBlock('procedures_defnoreturn') as Blockly.Block & {
+        addArg_?: () => void;
+        argData_?: Array<{ argId: string; model: Blockly.IVariableModel<Blockly.IVariableState> }>;
+      };
+      pmProc.addArg_?.();
+      const addedArg = pmProc.argData_?.[0];
+      expect(addedArg).toBeDefined();
+      const paramField = pmProc.getField(addedArg!.argId) as Blockly.FieldTextInput & {
+        onFinishEditing_?: (v: string) => void;
+      };
+      const origTempVarName = addedArg!.model.getName();
+      expect(origTempVarName).toBe('x');
+      // Simulate typing `t` then `led_on` then committing edit
+      paramField.setValue('t');
+      paramField.setValue('led_on');
+      expect(() => paramField.onFinishEditing_?.('led_on')).not.toThrow();
+      expect(ws.getVariableMap().getVariable('x', '')).toBeNull();
+      expect(ws.getVariableMap().getVariable('t', '')).toBeNull();
+      expect(ws.getVariableMap().getVariable('led_on', '')).not.toBeNull();
+      pmProc.dispose(false);
+
+      // 2. Scope-wide atomic local rename updates BOTH set & get in `on_start`, untouched in `host_fn`
+      //    and single-step Undo reverts BOTH atomically!
+      const locSetMain = ws.getBlockById('loc_set_main')!;
+      const locGetMain = ws.getBlockById('loc_get_main')!;
+      const locSetField = locSetMain.getField('NAME') as LocalVarFieldDropdown;
+      const locMenuVals = locSetField
+        .getOptions(false)
+        .map((o) => (Array.isArray(o) ? o[1] : ''));
+      expect(locMenuVals).toContain(RENAME_LOCAL_VAR_SENTINEL);
+
+      const flushBlocklyEvents = () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => setTimeout(resolve, 0)),
+        );
+
+      await flushBlocklyEvents();
+      ws.clearUndo();
+      locSetField.setValue('solo_temp');
+      await flushBlocklyEvents();
+      expect(locSetMain.getFieldValue('NAME')).toBe('solo_temp');
+      expect(ws.getUndoStack().length).toBe(1);
+      ws.undo(false);
+      await flushBlocklyEvents();
+      expect(locSetMain.getFieldValue('NAME')).toBe('cur_temp');
+
+      ws.clearUndo();
+      const countRenamed = renameLocalVarInEnclosingScope(
+        locSetMain,
+        'cur_temp',
+        'tmp_reading',
+      );
+      await flushBlocklyEvents();
+      expect(countRenamed).toBe(2);
+      expect(locSetMain.getFieldValue('NAME')).toBe('tmp_reading');
+      expect(locGetMain.getFieldValue('NAME')).toBe('tmp_reading');
+      expect(otherScopeLoc.getFieldValue('NAME')).toBe('cur_temp');
+      // Atomic single-step Undo restores BOTH blocks in one call, Redo reapplies both
+      ws.undo(false);
+      await flushBlocklyEvents();
+      expect(locSetMain.getFieldValue('NAME')).toBe('cur_temp');
+      expect(locGetMain.getFieldValue('NAME')).toBe('cur_temp');
+      ws.undo(true);
+      await flushBlocklyEvents();
+      expect(locSetMain.getFieldValue('NAME')).toBe('tmp_reading');
+      expect(locGetMain.getFieldValue('NAME')).toBe('tmp_reading');
+
+      // 3. Static diagnostics catch BOTH:
+      //    (a) return-kind mismatch on `poly_call_shared_noreturn` calling return-fn `calc`
+      //    (b) undeclared local variable read when ONLY `poly_local_set` is changed away
+      const diagBefore = backendRegistry.get('lua').generate(ws).diagnostics;
+      expect(
+        diagBefore.some(
+          (d) =>
+            d.severity === 'error' &&
+            d.id.startsWith('shared-fn-return-mismatch-calc'),
+        ),
+      ).toBe(true);
+      expect(
+        diagBefore.some((d) => d.id.startsWith('undeclared-local-get-')),
+      ).toBe(false);
+
+      // Mutate ONLY `poly_local_set` to `other_name`, leaving `poly_local_get` dangling on `tmp_reading`
+      locSetMain.setFieldValue('other_name', 'NAME');
+      const diagAfter = backendRegistry.get('lua').generate(ws).diagnostics;
+      expect(
+        diagAfter.some(
+          (d) =>
+            d.severity === 'error' &&
+            d.id.startsWith('undeclared-local-get-tmp_reading'),
+        ),
+      ).toBe(true);
+
+      // Self-initializing `poly_local_set('solo', VALUE: poly_local_get('solo'))` must ALSO flag error
+      const soloSet = ws.newBlock('poly_local_set');
+      soloSet.setFieldValue('solo', 'NAME');
+      const soloGet = ws.newBlock('poly_local_get');
+      soloGet.setFieldValue('solo', 'NAME');
+      soloSet.getInput('VALUE')!.connection!.connect(soloGet.outputConnection!);
+      const diagSelf = backendRegistry.get('lua').generate(ws).diagnostics;
+      expect(
+        diagSelf.some(
+          (d) =>
+            d.severity === 'error' &&
+            d.id.startsWith('undeclared-local-get-solo'),
+        ),
+      ).toBe(true);
+
+      // 4. Live scriptName fallback resolves exact current script name ('utils'), NOT 'shared'
+      patchWorkspaceContext(ws, {
+        currentScriptId: 'scr_utils',
+        sharedFunctions: ['host_fn'],
+        handleScripts: [
+          {
+            id: 'scr_utils',
+            name: 'utils',
+            isEntry: false,
+            declaredEvents: [],
+            requiredScripts: [],
+            declaredFunctions: [], // stale metadata before refresh
+          },
+        ],
+      });
+      const liveCall = ws.newBlock('poly_call_shared_noreturn') as Blockly.Block & {
+        sharedFnMeta_?: { scriptName: string; fnName: string; params: string[] };
+        loadExtraState?: (s: Record<string, unknown>) => void;
+      };
+      liveCall.loadExtraState?.({ scriptName: 'stale', fnName: 'host_fn', params: [] });
+      expect(reconcileSharedCallBlocks(ws)).toBe(true);
+      expect(liveCall.sharedFnMeta_?.scriptName).toBe('utils');
+      expect(liveCall.sharedFnMeta_?.params).toEqual(['led_on']);
+
+      // 5. Async prompt callback after block/workspace disposal must NOT throw
+      let capturedCb: ((v: string | null) => void) | null = null;
+      const prevPrompt = Blockly.dialog.prompt;
+      Blockly.dialog.setPrompt((_msg, _def, cb) => {
+        capturedCb = cb;
+      });
+      try {
+        locSetField.setValue(NEW_LOCAL_VAR_SENTINEL);
+        await new Promise((r) => setTimeout(r, 15));
+        expect(capturedCb).not.toBeNull();
+        // Dispose block BEFORE user submits modal
+        ws.dispose();
+        expect(() => capturedCb?.('after_dispose')).not.toThrow();
+      } finally {
+        Blockly.dialog.setPrompt(prevPrompt);
+      }
+    } finally {
+      if (!ws.rendered) {
+        try {
+          ws.dispose();
+        } catch {
+          // already disposed in step 5
+        }
+      }
+    }
+
+    // 6. `compileSharedProcedure` reconciles nested `poly_call_shared_*` inside `shared.<ext>`
+    const twoFnHandle = {
+      id: 'h_nested_sh',
+      name: 'vm',
+      color: '#4f46e5',
+      autoStart: true,
+      capabilityConfigs: {},
+      sharedVariables: [],
+      sharedFunctions: ['calc', 'wrapper'],
+      entryScriptId: 'scr_helper',
+      activeScriptId: 'scr_helper',
+      scripts: [
+        {
+          id: 'scr_utils',
+          name: 'utils',
+          breakpoints: [],
+          updatedAt: '',
+          workspace: {
+            blocks: {
+              languageVersion: 0,
+              blocks: [
+                {
+                  type: 'procedures_defreturn',
+                  id: 'def_calc',
+                  fields: { NAME: 'calc' },
+                  extraState: {
+                    params: [
+                      { name: 'a', id: 'va' },
+                      { name: 'b', id: 'vb' },
+                    ],
+                  },
+                  inputs: {
+                    RETURN: { block: { type: 'variables_get', id: 'ga', fields: { VAR: { id: 'va' } } } },
+                  },
+                },
+              ],
+            },
+            variables: [
+              { name: 'a', id: 'va' },
+              { name: 'b', id: 'vb' },
+            ],
+          },
+        },
+        {
+          id: 'scr_helper',
+          name: 'helper',
+          breakpoints: [],
+          updatedAt: '',
+          workspace: {
+            blocks: {
+              languageVersion: 0,
+              blocks: [
+                {
+                  type: 'procedures_defreturn',
+                  id: 'def_wrap',
+                  fields: { NAME: 'wrapper' },
+                  inputs: {
+                    RETURN: {
+                      block: {
+                        type: 'poly_call_shared_return',
+                        id: 'nested_call_calc',
+                        // Stale 1-param snapshot while utils.calc now takes 2 params ['a', 'b']!
+                        extraState: {
+                          scriptName: 'old_utils',
+                          fnName: 'calc',
+                          params: ['a'],
+                        },
+                        inputs: {
+                          ARG0: { block: { type: 'math_number', id: 'n7', fields: { NUM: 7 } } },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+            variables: [],
+          },
+        },
+      ],
+      updatedAt: '',
+    };
+
+    const sharedLua = buildHandleSharedModule(twoFnHandle, 'lua');
+    const sharedPy = buildHandleSharedModule(twoFnHandle, 'python');
+    const sharedJs = buildHandleSharedModule(twoFnHandle, 'js');
+    expect(sharedLua?.source).toContain('shared.calc(7, nil)');
+    expect(sharedPy?.source).toContain('calc(7, None)');
+    expect(sharedJs?.source).toContain('calc(7, null)');
   });
 });

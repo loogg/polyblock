@@ -223,6 +223,37 @@ export function analyzeWorkspaceDiagnostics(
   }
   const asyncFnNames = computeAsyncFunctionNames(workspace, externalAsyncSharedFns);
 
+  // Pre-index all `poly_local_set` declarations per enclosing scope (hat/procedure or floating top-level)
+  // so `poly_local_get` reads referencing an undeclared local identifier are surfaced immediately.
+  const localDeclsByScope = new Map<string, Map<string, Set<string>>>();
+  const resolveLocalScopeKey = (blk: Blockly.Block): string => {
+    const root = blk.getRootBlock();
+    if (!root) return '__top_floating__';
+    const isScopedRoot =
+      Boolean(getUnifiedHatSpec(root.type)) ||
+      root.type === 'procedures_defnoreturn' ||
+      root.type === 'procedures_defreturn';
+    return isScopedRoot ? root.id : '__top_floating__';
+  };
+  for (const blk of workspace.getAllBlocks(false)) {
+    if (blk.isShadow() || !blk.isEnabled() || blk.type !== 'poly_local_set') {
+      continue;
+    }
+    const scopeKey = resolveLocalScopeKey(blk);
+    const ident = sanitizeLocalIdent(String(blk.getFieldValue('NAME') || 'tmp'));
+    let byIdent = localDeclsByScope.get(scopeKey);
+    if (!byIdent) {
+      byIdent = new Map<string, Set<string>>();
+      localDeclsByScope.set(scopeKey, byIdent);
+    }
+    let declIds = byIdent.get(ident);
+    if (!declIds) {
+      declIds = new Set<string>();
+      byIdent.set(ident, declIds);
+    }
+    declIds.add(blk.id);
+  }
+
   for (const blk of workspace.getAllBlocks(false)) {
     if (blk.isShadow() || !blk.isEnabled()) continue;
 
@@ -292,6 +323,49 @@ export function analyzeWorkspaceDiagnostics(
           message: `局部变量「${String(blk.getFieldValue('NAME') || 'tmp')}」与当前函数参数「${collidesParam}」重名，请更换局部变量名称。`,
           blockId: blk.id,
         });
+      }
+    }
+
+    // Check `poly_local_get` referencing a local name never declared by `poly_local_set` in the enclosing scope
+    if (blk.type === 'poly_local_get') {
+      const rawName = String(blk.getFieldValue('NAME') || 'tmp').trim() || 'tmp';
+      const localIdent = sanitizeLocalIdent(rawName);
+      let matchedParam = false;
+      if (rootIsProc && rootBlk) {
+        const proc = rootBlk as Blockly.Block & {
+          getProcedureDef?: () => [string, string[], boolean];
+        };
+        const params = proc.getProcedureDef?.()?.[1] ?? [];
+        matchedParam = params.some((p) => sanitizeLocalIdent(p) === localIdent);
+      }
+      if (!matchedParam) {
+        const scopeKey = resolveLocalScopeKey(blk);
+        const declIds = localDeclsByScope.get(scopeKey)?.get(localIdent);
+        // Exclude any ancestor `poly_local_set` whose own VALUE expression contains this `poly_local_get`
+        const selfInitAncestors = new Set<string>();
+        let prev: Blockly.Block = blk;
+        let cur = blk.getParent();
+        while (cur) {
+          if (
+            cur.type === 'poly_local_set' &&
+            cur.getInputWithBlock(prev)?.name === 'VALUE'
+          ) {
+            selfInitAncestors.add(cur.id);
+          }
+          prev = cur;
+          cur = cur.getParent();
+        }
+        const hasValidDecl =
+          declIds !== undefined &&
+          Array.from(declIds).some((id) => !selfInitAncestors.has(id));
+        if (!hasValidDecl) {
+          diagnostics.push({
+            id: `undeclared-local-get-${localIdent}-${blk.id}`,
+            severity: 'error',
+            message: `局部变量「${rawName}」在当前作用域内尚未通过「局部变量 =」赋值声明，请先赋值声明或从下拉选择已有局部变量。`,
+            blockId: blk.id,
+          });
+        }
       }
     }
 
@@ -619,16 +693,16 @@ export function analyzeWorkspaceDiagnostics(
         }
       ).sharedFnMeta_;
       if (!meta) continue;
-      const existsInHandle =
-        enabledTopBlocks.some(
-          (t) =>
-            (t.type === 'procedures_defnoreturn' ||
-              t.type === 'procedures_defreturn') &&
-            String(t.getFieldValue('NAME') || '').trim() === meta.fnName,
-        ) ||
-        siblings.some((sib) =>
-          (sib.declaredFunctions ?? []).some((f) => f.name === meta.fnName),
-        );
+      const liveDefTop = enabledTopBlocks.find(
+        (t) =>
+          (t.type === 'procedures_defnoreturn' ||
+            t.type === 'procedures_defreturn') &&
+          String(t.getFieldValue('NAME') || '').trim() === meta.fnName,
+      );
+      const siblingDef = siblings
+        .flatMap((sib) => sib.declaredFunctions ?? [])
+        .find((f) => f.name === meta.fnName);
+      const existsInHandle = Boolean(liveDefTop || siblingDef);
       if (!existsInHandle || !sharedFnSet.has(meta.fnName)) {
         diagnostics.push({
           id: `dangling-shared-fn-${meta.fnName}-${blk.id}`,
@@ -636,6 +710,19 @@ export function analyzeWorkspaceDiagnostics(
           message: `跨文件函数「shared.${meta.fnName}」不存在或已被转为本文件私有，请检查对应函数定义。`,
           blockId: blk.id,
         });
+      } else {
+        const liveHasReturn = liveDefTop
+          ? liveDefTop.type === 'procedures_defreturn'
+          : Boolean(siblingDef?.hasReturn);
+        const expectedReturn = blk.type === 'poly_call_shared_return';
+        if (liveHasReturn !== expectedReturn) {
+          diagnostics.push({
+            id: `shared-fn-return-mismatch-${meta.fnName}-${blk.id}`,
+            severity: 'error',
+            message: `跨文件函数「shared.${meta.fnName}」返回值类型已变更为${liveHasReturn ? '带返回值' : '无返回值'}，请重新从函数抽屉拖入对应调用积木。`,
+            blockId: blk.id,
+          });
+        }
       }
     }
   }
